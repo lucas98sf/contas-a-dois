@@ -255,6 +255,14 @@ input, select { color: var(--ink); }
   overflow-y: auto;
 }
 
+.month-year {
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  margin: 14px 12px 5px;
+}
+
 .month-row {
   position: relative;
   border-radius: 11px;

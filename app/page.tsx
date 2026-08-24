@@ -127,6 +127,14 @@ function formatMonth(key: string) {
   return value.charAt(0).toUpperCase() + value.slice(1);
 }
 
+function formatMonthName(key: string) {
+  const [year, month] = key.split('-').map(Number);
+  const value = new Intl.DateTimeFormat('pt-BR', {
+    month: 'long',
+  }).format(new Date(year, month - 1, 2, 12));
+  return value.charAt(0).toUpperCase() + value.slice(1);
+}
+
 function shiftMonth(key: string, offset: number) {
   const [year, month] = key.split('-').map(Number);
   const next = new Date(Date.UTC(year, month - 1 + offset, 1));
@@ -369,6 +377,16 @@ export default function Home() {
   const sortedMonths = useMemo(
     () => [...state.months].sort((a, b) => a.key.localeCompare(b.key)),
     [state.months],
+  );
+  const monthGroups = useMemo(
+    () => sortedMonths.reduce<Array<{ year: string; months: MonthRecord[] }>>((groups, month) => {
+      const year = month.key.slice(0, 4);
+      const lastGroup = groups.at(-1);
+      if (lastGroup?.year === year) lastGroup.months.push(month);
+      else groups.push({ year, months: [month] });
+      return groups;
+    }, []),
+    [sortedMonths],
   );
   const timeline = useMemo(
     () => calculateTimeline(state.months as unknown[]) as CalculatedMonth[],
@@ -715,31 +733,35 @@ export default function Home() {
             </button>
           </div>
           <nav aria-label="Histórico mensal" className="month-list">
-            {sortedMonths.map((month) => {
+            {sortedMonths.map((month, index) => {
               const calculation = timeline.find((item) => item.key === month.key);
+              const year = month.key.slice(0, 4);
+              const previousYear = sortedMonths[index - 1]?.key.slice(0, 4);
               return (
-                <div
-                  className={'month-row ' + (month.key === selectedKey ? 'month-row--active' : '')}
-                  key={month.id}
-                >
-                  <button
-                    aria-current={month.key === selectedKey ? 'page' : undefined}
-                    className="month-item"
-                    onClick={() => setSelectedKey(month.key)}
-                    type="button"
+                <div key={month.id}>
+                  {year !== previousYear && <div className="month-year">{year}</div>}
+                  <div
+                    className={'month-row ' + (month.key === selectedKey ? 'month-row--active' : '')}
                   >
-                    <span>{formatMonth(month.key)}</span>
-                    <small>{money(calculation?.total ?? 0)}</small>
-                  </button>
-                  <button
-                    aria-label={'Fechar ' + formatMonth(month.key)}
-                    className="month-close"
-                    onClick={() => deleteMonth(month)}
-                    title="Fechar mês"
-                    type="button"
-                  >
-                    ×
-                  </button>
+                    <button
+                      aria-current={month.key === selectedKey ? 'page' : undefined}
+                      className="month-item"
+                      onClick={() => setSelectedKey(month.key)}
+                      type="button"
+                    >
+                      <span>{formatMonthName(month.key)}</span>
+                      <small>{money(calculation?.total ?? 0)}</small>
+                    </button>
+                    <button
+                      aria-label={'Fechar ' + formatMonth(month.key)}
+                      className="month-close"
+                      onClick={() => deleteMonth(month)}
+                      title="Fechar mês"
+                      type="button"
+                    >
+                      ×
+                    </button>
+                  </div>
                 </div>
               );
             })}
@@ -755,8 +777,12 @@ export default function Home() {
             <label>
               <span className="sr-only">Mês selecionado</span>
               <select value={selectedKey} onChange={(event) => setSelectedKey(event.target.value)}>
-                {sortedMonths.map((month) => (
-                  <option key={month.id} value={month.key}>{formatMonth(month.key)}</option>
+                {monthGroups.map((group) => (
+                  <optgroup key={group.year} label={group.year}>
+                    {group.months.map((month) => (
+                      <option key={month.id} value={month.key}>{formatMonthName(month.key)}</option>
+                    ))}
+                  </optgroup>
                 ))}
               </select>
             </label>
