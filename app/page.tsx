@@ -97,6 +97,7 @@ type BulkDraft = {
 type StorageState = 'ok' | 'unavailable' | 'corrupt';
 
 const STORAGE_KEY = 'contas-a-dois:v1';
+const PRIVACY_KEY = 'contas-a-dois:hide-sensitive';
 const currency = new Intl.NumberFormat('pt-BR', {
   style: 'currency',
   currency: 'BRL',
@@ -514,6 +515,7 @@ export default function Home() {
   const [storageState, setStorageState] = useState<StorageState>('ok');
   const [corruptRaw, setCorruptRaw] = useState('');
   const [toast, setToast] = useState('');
+  const [sensitiveHidden, setSensitiveHidden] = useState(false);
   const [expenseSort, setExpenseSort] = useState<ExpenseSort>('original');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [monthModalOpen, setMonthModalOpen] = useState(false);
@@ -592,19 +594,28 @@ export default function Home() {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
+  useEffect(() => {
+    try {
+      setSensitiveHidden(window.localStorage.getItem(PRIVACY_KEY) === 'true');
+    } catch {
+      // The privacy toggle still works for the current session without storage.
+    }
+  }, []);
+
   const sortedMonths = useMemo(
     () => [...state.months].sort((a, b) => a.key.localeCompare(b.key)),
     [state.months],
   );
+  const displayMonths = useMemo(() => [...sortedMonths].reverse(), [sortedMonths]);
   const monthGroups = useMemo(
-    () => sortedMonths.reduce<Array<{ year: string; months: MonthRecord[] }>>((groups, month) => {
+    () => displayMonths.reduce<Array<{ year: string; months: MonthRecord[] }>>((groups, month) => {
       const year = month.key.slice(0, 4);
       const lastGroup = groups.at(-1);
       if (lastGroup?.year === year) lastGroup.months.push(month);
       else groups.push({ year, months: [month] });
       return groups;
     }, []),
-    [sortedMonths],
+    [displayMonths],
   );
   const timeline = useMemo(
     () => calculateTimeline(state.months as unknown[], state.fixedExpenses) as CalculatedMonth[],
@@ -624,6 +635,8 @@ export default function Home() {
 
   const personA = nameOr(state.profile.personA, 'Pessoa 1');
   const personB = nameOr(state.profile.personB, 'Pessoa 2');
+  const privateMoney = (value: number) => sensitiveHidden ? '••••' : money(value);
+  const privatePercent = (value: number) => sensitiveHidden ? '••••' : `${percent(value)}%`;
   const activeFixedExpenses = state.fixedExpenses.filter(
     (expense) => expense.startKey <= (selectedMonth?.key ?? ''),
   );
@@ -1107,6 +1120,18 @@ export default function Home() {
     }
   };
 
+  const toggleSensitiveValues = () => {
+    setSensitiveHidden((current) => {
+      const next = !current;
+      try {
+        window.localStorage.setItem(PRIVACY_KEY, String(next));
+      } catch {
+        // Keep the preference for this session when storage is unavailable.
+      }
+      return next;
+    });
+  };
+
   if (!selectedMonth || !selectedCalc) return null;
 
   const cumulative = selectedCalc.cumulative;
@@ -1117,7 +1142,7 @@ export default function Home() {
     selectedMonth.salaryB === state.profile.defaultSalaryB;
 
   return (
-    <main className="site">
+    <main className={`site ${sensitiveHidden ? 'sensitive-hidden' : ''}`}>
       <header className="topbar">
         <div className="topbar-inner">
           <div className="brand" aria-label="Contas a Dois">
@@ -1129,6 +1154,16 @@ export default function Home() {
               <span aria-hidden="true" />
               {storageState === 'ok' ? 'Somente neste navegador' : 'Sem autosave'}
             </span>
+            <button
+              aria-label={sensitiveHidden ? 'Mostrar valores' : 'Ocultar valores'}
+              aria-pressed={sensitiveHidden}
+              className="button button--secondary privacy-button"
+              onClick={toggleSensitiveValues}
+              title={sensitiveHidden ? 'Mostrar valores' : 'Ocultar valores'}
+              type="button"
+            >
+              {sensitiveHidden ? 'Mostrar valores' : 'Ocultar valores'}
+            </button>
             <span
               aria-describedby="share-future-note"
               className="disabled-tooltip"
@@ -1193,10 +1228,10 @@ export default function Home() {
             </button>
           </div>
           <nav aria-label="Histórico mensal" className="month-list">
-            {sortedMonths.map((month, index) => {
+            {displayMonths.map((month, index) => {
               const calculation = timeline.find((item) => item.key === month.key);
               const year = month.key.slice(0, 4);
-              const previousYear = sortedMonths[index - 1]?.key.slice(0, 4);
+              const previousYear = displayMonths[index - 1]?.key.slice(0, 4);
               return (
                 <div key={month.id}>
                   {year !== previousYear && <div className="month-year">{year}</div>}
@@ -1210,7 +1245,7 @@ export default function Home() {
                       type="button"
                     >
                       <span>{formatMonthName(month.key)}</span>
-                      <small>{calculation?.total ? money(calculation.total) : '—'}</small>
+                      <small>{calculation?.total ? privateMoney(calculation.total) : '—'}</small>
                     </button>
                     <button
                       aria-label={'Fechar ' + formatMonth(month.key)}
@@ -1265,7 +1300,7 @@ export default function Home() {
           <section className="summary-grid" aria-label="Resumo do mês">
             <article className="balance-card">
               <p>Saldo até este mês</p>
-              <strong>{selectedCalc.valid ? money(cumulativeAmount) : '—'}</strong>
+              <strong>{selectedCalc.valid ? privateMoney(cumulativeAmount) : '—'}</strong>
               <span>
                 {selectedCalc.valid
                   ? balanceLabel(cumulative, personA, personB)
@@ -1274,7 +1309,7 @@ export default function Home() {
             </article>
             <article className="total-card">
               <p>Total do mês</p>
-              <strong>{selectedCalc.total > 0 ? money(selectedCalc.total) : '—'}</strong>
+              <strong>{selectedCalc.total > 0 ? privateMoney(selectedCalc.total) : '—'}</strong>
               <span>
                 {visibleExpenses.length > 0
                   ? `${visibleExpenses.length} ${visibleExpenses.length === 1 ? 'despesa' : 'despesas'}`
@@ -1322,8 +1357,8 @@ export default function Home() {
                   value={selectedMonth.salaryB}
                 />
                 <div className="share-readout" aria-live="polite">
-                  <span>{personA} <strong>{selectedCalc.valid ? `${percent(selectedCalc.shareA)}%` : '—'}</strong></span>
-                  <span>{personB} <strong>{selectedCalc.valid ? `${percent(selectedCalc.shareB)}%` : '—'}</strong></span>
+                  <span>{personA} <strong>{selectedCalc.valid ? privatePercent(selectedCalc.shareA) : '—'}</strong></span>
+                  <span>{personB} <strong>{selectedCalc.valid ? privatePercent(selectedCalc.shareB) : '—'}</strong></span>
                 </div>
                 {!salaryMatchesDefaults && (
                   <button
@@ -1349,7 +1384,7 @@ export default function Home() {
                 />
                 <div className="manual-remainder">
                   <span>Parte de {personB}</span>
-                  <strong>{percent(1 - selectedMonth.manualShareA / 10000)}%</strong>
+                  <strong>{privatePercent(1 - selectedMonth.manualShareA / 10000)}</strong>
                 </div>
               </div>
             )}
@@ -1468,7 +1503,7 @@ export default function Home() {
                       </div>
                       <div className="row-total" role="cell">
                         <span className="field-label mobile-only">Total</span>
-                        <strong>{expense.paidA + expense.paidB > 0 ? money(expense.paidA + expense.paidB) : '—'}</strong>
+                        <strong>{expense.paidA + expense.paidB > 0 ? privateMoney(expense.paidA + expense.paidB) : '—'}</strong>
                       </div>
                       {expense.fixed ? (
                         <span aria-label="Despesa fixa configurada nos padrões" className="fixed-marker" role="img" title="Configurada nos padrões">F</span>
@@ -1487,7 +1522,7 @@ export default function Home() {
                 })}
                 <div className="expense-footer">
                   <span>Total</span>
-                  <strong>{selectedCalc.total > 0 ? money(selectedCalc.total) : '—'}</strong>
+                  <strong>{selectedCalc.total > 0 ? privateMoney(selectedCalc.total) : '—'}</strong>
                 </div>
               </div>
             ) : (
@@ -1516,18 +1551,18 @@ export default function Home() {
               <div className="calculation-lines">
                 <div>
                   <span>{personA} pagou</span>
-                  <strong>{money(selectedCalc.paidA)}</strong>
-                  <small>Cota: {selectedCalc.valid ? money(selectedCalc.targetA) : '—'}</small>
+                  <strong>{privateMoney(selectedCalc.paidA)}</strong>
+                  <small>Cota: {selectedCalc.valid ? privateMoney(selectedCalc.targetA) : '—'}</small>
                 </div>
                 <div>
                   <span>{personB} pagou</span>
-                  <strong>{money(selectedCalc.paidB)}</strong>
-                  <small>Cota: {selectedCalc.valid ? money(selectedCalc.targetB) : '—'}</small>
+                  <strong>{privateMoney(selectedCalc.paidB)}</strong>
+                  <small>Cota: {selectedCalc.valid ? privateMoney(selectedCalc.targetB) : '—'}</small>
                 </div>
               </div>
               <div className="month-result">
                 <span>Acerto do mês</span>
-                <strong>{selectedCalc.valid ? money(Math.abs(monthlyBalance)) : '—'}</strong>
+                <strong>{selectedCalc.valid ? privateMoney(Math.abs(monthlyBalance)) : '—'}</strong>
                 <small>{selectedCalc.valid ? balanceLabel(monthlyBalance, personA, personB) : selectedCalc.error}</small>
               </div>
             </section>
@@ -1549,7 +1584,7 @@ export default function Home() {
                     .map((settlement) => (
                       <article className="settlement-item" key={settlement.id}>
                         <div>
-                          <strong>{money(settlement.amount)}</strong>
+                          <strong>{privateMoney(settlement.amount)}</strong>
                           <span>
                             {settlement.direction === 'B_TO_A'
                               ? `${personB} → ${personA}`

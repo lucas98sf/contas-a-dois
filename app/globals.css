@@ -563,6 +563,7 @@ input, select { color: var(--ink); }
 
 .money-control,
 .percent-control {
+  position: relative;
   height: 42px;
   display: flex;
   align-items: center;
@@ -601,6 +602,29 @@ input, select { color: var(--ink); }
   font-size: 14px;
   font-weight: 700;
 }
+
+.sensitive-hidden .money-control input,
+.sensitive-hidden .percent-control input {
+  opacity: 0;
+  pointer-events: none;
+  user-select: none;
+}
+
+.sensitive-hidden .money-control::after,
+.sensitive-hidden .percent-control::after {
+  content: '••••';
+  position: absolute;
+  top: 50%;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.sensitive-hidden .money-control::after { left: 39px; }
+.sensitive-hidden .percent-control::after { left: 11px; }
 
 .share-readout {
   min-height: 42px;
@@ -1219,6 +1243,8 @@ input, select { color: var(--ink); }
   .brand strong { font-size: 14px; }
   .brand-mark { width: 32px; height: 32px; }
   .top-actions .button { font-size: 0; width: 36px; padding: 0; }
+  .top-actions .privacy-button::after { content: '◉'; font-size: 16px; }
+  .top-actions .privacy-button[aria-pressed='true']::after { content: '○'; }
   .top-actions .share-button::after { content: '↗'; font-size: 17px; }
   .top-actions .settings-button::after { content: '•••'; font-size: 13px; letter-spacing: 1px; }
   .workspace-heading { align-items: flex-start; flex-direction: column; }
