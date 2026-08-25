@@ -994,7 +994,8 @@ input, select { color: var(--ink); }
   .brand strong { font-size: 14px; }
   .brand-mark { width: 32px; height: 32px; }
   .top-actions .button { font-size: 0; width: 36px; padding: 0; }
-  .top-actions .button::after { content: '•••'; font-size: 13px; letter-spacing: 1px; }
+  .top-actions .share-button::after { content: '↗'; font-size: 17px; }
+  .top-actions .settings-button::after { content: '•••'; font-size: 13px; letter-spacing: 1px; }
   .workspace-heading { align-items: flex-start; flex-direction: column; }
   .workspace-actions { width: 100%; justify-content: flex-start; }
   .workspace-heading .button { min-height: 36px; padding: 0 11px; }

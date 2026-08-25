@@ -776,6 +776,26 @@ export default function Home() {
     setToast('Backup exportado.');
   };
 
+  const shareLink = async () => {
+    const url = window.location.origin;
+    try {
+      if (navigator.share) {
+        await navigator.share({
+          title: 'Contas a Dois',
+          text: 'Calculadora de despesas para duas pessoas.',
+          url,
+        });
+        setToast('Link compartilhado.');
+        return;
+      }
+      await navigator.clipboard.writeText(url);
+      setToast('Link copiado.');
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return;
+      window.prompt('Copie o link:', url);
+    }
+  };
+
   const importBackup = async (file: File) => {
     if (file.size > 5_000_000) {
       setToast('O arquivo é grande demais.');
@@ -861,7 +881,15 @@ export default function Home() {
               <span aria-hidden="true" />
               {storageState === 'ok' ? 'Somente neste navegador' : 'Sem autosave'}
             </span>
-            <button className="button button--secondary" onClick={() => setSettingsOpen(true)} type="button">
+            <button
+              aria-label="Compartilhar link"
+              className="button button--secondary share-button"
+              onClick={() => void shareLink()}
+              type="button"
+            >
+              Compartilhar
+            </button>
+            <button className="button button--secondary settings-button" onClick={() => setSettingsOpen(true)} type="button">
               Configurações
             </button>
           </div>
