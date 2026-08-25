@@ -926,6 +926,33 @@ input, select { color: var(--ink); }
 }
 
 .panel-actions { justify-content: flex-end; }
+
+.expense-sort-control {
+  min-height: 42px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0 9px 0 11px;
+  background: #fff;
+}
+
+.expense-sort-control > span {
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 750;
+}
+
+.expense-sort-control select {
+  min-width: 116px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 700;
+}
 .bulk-fields { margin-top: 14px; }
 .bulk-expense-fields { display: grid; gap: 14px; }
 
@@ -986,7 +1013,7 @@ input, select { color: var(--ink); }
 .preset-head,
 .preset-row {
   display: grid;
-  grid-template-columns: minmax(150px, 1fr) minmax(72px, .45fr) minmax(72px, .45fr) 42px;
+  grid-template-columns: minmax(130px, 1fr) minmax(150px, .9fr) minmax(150px, .9fr) 42px;
   align-items: center;
   gap: 8px;
   padding: 9px 11px;
@@ -1016,9 +1043,23 @@ input, select { color: var(--ink); }
   font-weight: 650;
 }
 
-.preset-check { display: grid; place-items: center; }
+.preset-person-cell { display: grid; gap: 7px; }
+
+.preset-check {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 700;
+}
+
 .preset-check input { width: 18px; height: 18px; accent-color: var(--ink); }
 .preset-check input:disabled { opacity: .35; }
+.preset-person-cell .field-label { margin-bottom: 4px; font-size: 9px; text-align: center; }
+.preset-person-cell .money-control { height: 36px; padding-inline: 8px; }
+.preset-person-cell .money-control input { font-size: 12px; }
 .preset-remove { width: 32px; height: 32px; justify-self: end; }
 
 .preset-add {
@@ -1146,6 +1187,8 @@ input, select { color: var(--ink); }
   .panel-heading { align-items: flex-start; flex-direction: column; }
   .panel-heading .button { width: 100%; }
   .panel-actions { width: 100%; flex-direction: column; }
+  .expense-sort-control { width: 100%; }
+  .expense-sort-control select { flex: 1; }
   .expense-row { grid-template-columns: 1fr; }
   .expense-row .description-field { grid-column: auto; }
   .expense-row > .icon-button { position: absolute; right: 26px; margin-top: -2px; }
@@ -1154,9 +1197,11 @@ input, select { color: var(--ink); }
   .calculation-lines > div + div { border-left: 0; border-top: 1px solid var(--line); }
   .settings-grid { grid-template-columns: 1fr; }
   .entry-mode-grid { grid-template-columns: 1fr; }
-  .preset-head,
-  .preset-row { grid-template-columns: minmax(100px, 1fr) 54px 54px 34px; padding-inline: 8px; }
-  .preset-head { font-size: 9px; }
+  .preset-head { display: none; }
+  .preset-row { grid-template-columns: 1fr 1fr 34px; align-items: start; padding: 12px 8px; }
+  .preset-row > input { grid-column: 1 / 3; }
+  .preset-row .preset-remove { grid-column: 3; grid-row: 1; }
+  .preset-person-cell { padding: 9px; border-radius: 9px; background: #f8f8f7; }
   .preset-add { grid-template-columns: 1fr; }
   .preset-add .button { width: 100%; }
   .modal-backdrop { padding: 10px; }

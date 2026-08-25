@@ -26,7 +26,9 @@ export function validateBackup(value) {
       typeof preset.label !== "string" ||
       !preset.label.trim() ||
       typeof preset.forA !== "boolean" ||
-      typeof preset.forB !== "boolean"
+      typeof preset.forB !== "boolean" ||
+      (preset.defaultPaidA !== undefined && !isFiniteNonNegative(preset.defaultPaidA)) ||
+      (preset.defaultPaidB !== undefined && !isFiniteNonNegative(preset.defaultPaidB))
     ) return false;
     presetIds.add(preset.id);
   }

@@ -180,12 +180,25 @@ test("faz round-trip do backup e rejeita dados inválidos", () => {
     expenseDefaults: {
       modeA: "itemized",
       modeB: "general",
-      presets: [{ id: "p1", label: "Casa", forA: true, forB: false }],
+      presets: [{
+        id: "p1",
+        label: "Casa",
+        forA: true,
+        forB: false,
+        defaultPaidA: 125_000,
+      }],
     },
   };
   assert.equal(validateBackup(backup), true);
   assert.deepEqual(parseBackup(JSON.stringify(backup)), backup);
   assert.throws(() => parseBackup(JSON.stringify({ ...backup, schemaVersion: 2 })));
   assert.equal(validateBackup({ ...backup, months: [] }), false);
+  assert.equal(validateBackup({
+    ...backup,
+    expenseDefaults: {
+      ...backup.expenseDefaults,
+      presets: [{ ...backup.expenseDefaults.presets[0], defaultPaidA: -1 }],
+    },
+  }), false);
   assert.throws(() => parseBackup(JSON.stringify({ ...backup, schemaVersion: 4 })));
 });

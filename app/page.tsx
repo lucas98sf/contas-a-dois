@@ -14,6 +14,7 @@ type SplitMode = 'salary' | 'manual';
 type SettlementDirection = 'A_TO_B' | 'B_TO_A';
 type PersonKey = 'A' | 'B';
 type ExpenseEntryMode = 'itemized' | 'general';
+type ExpenseSort = 'original' | 'name' | 'total-desc' | 'total-asc';
 
 type Expense = {
   id: string;
@@ -30,6 +31,8 @@ type ExpensePreset = {
   label: string;
   forA: boolean;
   forB: boolean;
+  defaultPaidA?: number;
+  defaultPaidB?: number;
 };
 
 type ExpenseDefaults = {
@@ -139,7 +142,13 @@ function addDefaultExpenseRows(month: MonthRecord, defaults: ExpenseDefaults): M
       (defaults.modeB === 'itemized' && preset.forB);
     const normalized = preset.label.trim().toLocaleLowerCase('pt-BR');
     if (shouldAdd && normalized && !existingLabels.has(normalized)) {
-      expenses.push(makeExpense(preset.label.trim()));
+      expenses.push({
+        ...makeExpense(preset.label.trim()),
+        paidA:
+          defaults.modeA === 'itemized' && preset.forA ? (preset.defaultPaidA ?? 0) : 0,
+        paidB:
+          defaults.modeB === 'itemized' && preset.forB ? (preset.defaultPaidB ?? 0) : 0,
+      });
       existingLabels.add(normalized);
     }
   }
@@ -496,6 +505,7 @@ export default function Home() {
   const [storageState, setStorageState] = useState<StorageState>('ok');
   const [corruptRaw, setCorruptRaw] = useState('');
   const [toast, setToast] = useState('');
+  const [expenseSort, setExpenseSort] = useState<ExpenseSort>('original');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [monthModalOpen, setMonthModalOpen] = useState(false);
   const [newMonthKey, setNewMonthKey] = useState(() => shiftMonth(currentMonthKey(), 1));
@@ -611,7 +621,15 @@ export default function Home() {
   const visibleExpenses = [
     ...(selectedMonth?.expenses ?? []).map((expense) => ({ ...expense, fixed: false as const })),
     ...activeFixedExpenses.map((expense) => ({ ...expense, fixed: true as const })),
-  ];
+  ].sort((left, right) => {
+    if (expenseSort === 'original') return 0;
+    if (expenseSort === 'name') {
+      return left.label.localeCompare(right.label, 'pt-BR', { sensitivity: 'base' });
+    }
+    const difference = (left.paidA + left.paidB) - (right.paidA + right.paidB);
+    if (difference !== 0) return expenseSort === 'total-desc' ? -difference : difference;
+    return left.label.localeCompare(right.label, 'pt-BR', { sensitivity: 'base' });
+  });
   const distinctExpenseLabels = Array.from(
     new Set(
       state.months.flatMap((month) => month.expenses)
@@ -692,7 +710,10 @@ export default function Home() {
     }
     setExpenseDefaultsDraft((current) => ({
       ...current,
-      presets: [...current.presets, { id: uid(), label, forA: true, forB: false }],
+      presets: [
+        ...current.presets,
+        { id: uid(), label, forA: true, forB: false, defaultPaidA: 0, defaultPaidB: 0 },
+      ],
     }));
     setNewPresetLabel('');
   };
@@ -741,10 +762,19 @@ export default function Home() {
     }
     const willConsolidate =
       applyDefaultsExisting && (cleaned.modeA === 'general' || cleaned.modeB === 'general');
+    const willApplyDefaultValues =
+      applyDefaultsExisting &&
+      cleaned.presets.some(
+        (preset) =>
+          (cleaned.modeA === 'itemized' && preset.forA && (preset.defaultPaidA ?? 0) > 0) ||
+          (cleaned.modeB === 'itemized' && preset.forB && (preset.defaultPaidB ?? 0) > 0),
+      );
     if (
-      willConsolidate &&
+      (willConsolidate || willApplyDefaultValues) &&
       !window.confirm(
-        'Consolidar os valores já lançados nas linhas “Geral”? Totais e saldos serão preservados; despesas com rateio próprio continuarão separadas.',
+        willApplyDefaultValues
+          ? 'Aplicar também os valores padrão nas linhas que ainda não existem nos meses anteriores? Isso pode alterar os totais desses meses.'
+          : 'Consolidar os valores já lançados nas linhas “Geral”? Totais e saldos serão preservados; despesas com rateio próprio continuarão separadas.',
       )
     ) return;
 
@@ -1316,6 +1346,19 @@ export default function Home() {
                 <p>Fixas e mensais juntas. Cada linha pode ter um rateio próprio.</p>
               </div>
               <div className="button-row panel-actions">
+                <label className="expense-sort-control">
+                  <span>Ordenar</span>
+                  <select
+                    aria-label="Ordenar despesas"
+                    onChange={(event) => setExpenseSort(event.target.value as ExpenseSort)}
+                    value={expenseSort}
+                  >
+                    <option value="original">Ordem adicionada</option>
+                    <option value="name">Nome A–Z</option>
+                    <option value="total-desc">Maior valor</option>
+                    <option value="total-asc">Menor valor</option>
+                  </select>
+                </label>
                 <button className="button button--secondary" onClick={openExpenseDefaults} type="button">
                   Padrões
                 </button>
@@ -1672,38 +1715,70 @@ export default function Home() {
                         }
                         value={preset.label}
                       />
-                      <label className="preset-check">
-                        <input
-                          aria-label={`${preset.label} para ${personA}`}
-                          checked={preset.forA}
-                          disabled={expenseDefaultsDraft.modeA === 'general'}
-                          onChange={(event) =>
+                      <div className="preset-person-cell">
+                        <label className="preset-check">
+                          <input
+                            aria-label={`${preset.label} para ${personA}`}
+                            checked={preset.forA}
+                            disabled={expenseDefaultsDraft.modeA === 'general'}
+                            onChange={(event) =>
+                              setExpenseDefaultsDraft((current) => ({
+                                ...current,
+                                presets: current.presets.map((item) =>
+                                  item.id === preset.id ? { ...item, forA: event.target.checked } : item,
+                                ),
+                              }))
+                            }
+                            type="checkbox"
+                          />
+                          <span>Usar</span>
+                        </label>
+                        <MoneyInput
+                          disabled={!preset.forA || expenseDefaultsDraft.modeA === 'general'}
+                          label={`Valor padrão de ${personA}`}
+                          onChange={(value) =>
                             setExpenseDefaultsDraft((current) => ({
                               ...current,
                               presets: current.presets.map((item) =>
-                                item.id === preset.id ? { ...item, forA: event.target.checked } : item,
+                                item.id === preset.id ? { ...item, defaultPaidA: value } : item,
                               ),
                             }))
                           }
-                          type="checkbox"
+                          value={preset.defaultPaidA ?? 0}
                         />
-                      </label>
-                      <label className="preset-check">
-                        <input
-                          aria-label={`${preset.label} para ${personB}`}
-                          checked={preset.forB}
-                          disabled={expenseDefaultsDraft.modeB === 'general'}
-                          onChange={(event) =>
+                      </div>
+                      <div className="preset-person-cell">
+                        <label className="preset-check">
+                          <input
+                            aria-label={`${preset.label} para ${personB}`}
+                            checked={preset.forB}
+                            disabled={expenseDefaultsDraft.modeB === 'general'}
+                            onChange={(event) =>
+                              setExpenseDefaultsDraft((current) => ({
+                                ...current,
+                                presets: current.presets.map((item) =>
+                                  item.id === preset.id ? { ...item, forB: event.target.checked } : item,
+                                ),
+                              }))
+                            }
+                            type="checkbox"
+                          />
+                          <span>Usar</span>
+                        </label>
+                        <MoneyInput
+                          disabled={!preset.forB || expenseDefaultsDraft.modeB === 'general'}
+                          label={`Valor padrão de ${personB}`}
+                          onChange={(value) =>
                             setExpenseDefaultsDraft((current) => ({
                               ...current,
                               presets: current.presets.map((item) =>
-                                item.id === preset.id ? { ...item, forB: event.target.checked } : item,
+                                item.id === preset.id ? { ...item, defaultPaidB: value } : item,
                               ),
                             }))
                           }
-                          type="checkbox"
+                          value={preset.defaultPaidB ?? 0}
                         />
-                      </label>
+                      </div>
                       <button
                         aria-label={`Remover padrão ${preset.label}`}
                         className="icon-button preset-remove"
@@ -1843,7 +1918,7 @@ export default function Home() {
               />
               <span>
                 <strong>Aplicar também aos meses existentes</strong>
-                <small>Adiciona as linhas que faltam e consolida os valores de quem usa “Geral”, sem mudar totais ou saldos.</small>
+                <small>Adiciona as linhas que faltam com seus valores padrão e consolida quem usa “Geral”.</small>
               </span>
             </label>
 
