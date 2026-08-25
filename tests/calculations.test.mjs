@@ -54,6 +54,23 @@ test("permite rateio 50/50 em uma despesa específica", () => {
   assert.equal(result.targetA + result.targetB, result.total);
 });
 
+test("aceita um total geral informado por uma pessoa", () => {
+  const result = calculateMonth(
+    month({
+      splitMode: "manual",
+      manualShareA: 5_000,
+      expenses: [
+        { id: "rent", label: "Aluguel", paidA: 100_000, paidB: 0 },
+        { id: "general-b", label: "Geral", paidA: 0, paidB: 40_000, generalFor: "B" },
+      ],
+    }),
+  );
+  assert.equal(result.total, 140_000);
+  assert.equal(result.paidA, 100_000);
+  assert.equal(result.paidB, 40_000);
+  assert.equal(result.targetA + result.targetB, result.total);
+});
+
 test("inclui despesas fixas a partir do mês configurado", () => {
   const months = [
     month({ id: "jan", key: "2026-01", expenses: [] }),
@@ -156,16 +173,31 @@ test("aceita moeda em formato internacional e exibição sem separador", () => {
 
 test("faz round-trip do backup e rejeita dados inválidos", () => {
   const backup = {
-    schemaVersion: 2,
+    schemaVersion: 3,
     profile: { personA: "A", personB: "B", defaultSalaryA: 100, defaultSalaryB: 200 },
     months: [month()],
     fixedExpenses: [],
+    expenseDefaults: {
+      modeA: "itemized",
+      modeB: "general",
+      presets: [{ id: "p1", label: "Casa", forA: true, forB: false }],
+    },
   };
   assert.equal(validateBackup(backup), true);
   assert.deepEqual(parseBackup(JSON.stringify(backup)), backup);
-  const migrated = parseBackup(JSON.stringify({ ...backup, schemaVersion: 1, fixedExpenses: undefined }));
-  assert.equal(migrated.schemaVersion, 2);
+  const migrated = parseBackup(JSON.stringify({
+    schemaVersion: 2,
+    profile: backup.profile,
+    months: backup.months,
+    fixedExpenses: [],
+  }));
+  assert.equal(migrated.schemaVersion, 3);
   assert.deepEqual(migrated.fixedExpenses, []);
+  assert.deepEqual(migrated.expenseDefaults, {
+    modeA: "itemized",
+    modeB: "itemized",
+    presets: [{ id: "preset-1", label: "Casa", forA: true, forB: true }],
+  });
   assert.equal(validateBackup({ ...backup, months: [] }), false);
-  assert.throws(() => parseBackup(JSON.stringify({ ...backup, schemaVersion: 3 })));
+  assert.throws(() => parseBackup(JSON.stringify({ ...backup, schemaVersion: 4 })));
 });

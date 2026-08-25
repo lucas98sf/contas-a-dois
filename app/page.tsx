@@ -12,6 +12,8 @@ import {
 
 type SplitMode = 'salary' | 'manual';
 type SettlementDirection = 'A_TO_B' | 'B_TO_A';
+type PersonKey = 'A' | 'B';
+type ExpenseEntryMode = 'itemized' | 'general';
 
 type Expense = {
   id: string;
@@ -20,6 +22,20 @@ type Expense = {
   paidB: number;
   splitMode: 'inherit' | 'manual';
   manualShareA: number;
+  generalFor?: PersonKey;
+};
+
+type ExpensePreset = {
+  id: string;
+  label: string;
+  forA: boolean;
+  forB: boolean;
+};
+
+type ExpenseDefaults = {
+  modeA: ExpenseEntryMode;
+  modeB: ExpenseEntryMode;
+  presets: ExpensePreset[];
 };
 
 type FixedExpense = Expense & {
@@ -46,7 +62,7 @@ type MonthRecord = {
 };
 
 type AppState = {
-  schemaVersion: 2;
+  schemaVersion: 3;
   profile: {
     personA: string;
     personB: string;
@@ -55,6 +71,7 @@ type AppState = {
   };
   months: MonthRecord[];
   fixedExpenses: FixedExpense[];
+  expenseDefaults: ExpenseDefaults;
 };
 
 type BulkDraft = {
@@ -89,12 +106,131 @@ const uid = () =>
 const currentMonthKey = () => new Date().toISOString().slice(0, 7);
 const todayKey = () => new Date().toISOString().slice(0, 10);
 
+const emptyExpenseDefaults = (): ExpenseDefaults => ({
+  modeA: 'itemized',
+  modeB: 'itemized',
+  presets: [],
+});
+
+function makeExpense(label = '', generalFor?: PersonKey): Expense {
+  return {
+    id: uid(),
+    label: generalFor ? 'Geral' : label,
+    paidA: 0,
+    paidB: 0,
+    splitMode: 'inherit',
+    manualShareA: 5000,
+    ...(generalFor ? { generalFor } : {}),
+  };
+}
+
+function addDefaultExpenseRows(month: MonthRecord, defaults: ExpenseDefaults): MonthRecord {
+  const expenses = [...month.expenses];
+  const existingLabels = new Set(
+    expenses
+      .filter((expense) => !expense.generalFor)
+      .map((expense) => expense.label.trim().toLocaleLowerCase('pt-BR'))
+      .filter(Boolean),
+  );
+
+  for (const preset of defaults.presets) {
+    const shouldAdd =
+      (defaults.modeA === 'itemized' && preset.forA) ||
+      (defaults.modeB === 'itemized' && preset.forB);
+    const normalized = preset.label.trim().toLocaleLowerCase('pt-BR');
+    if (shouldAdd && normalized && !existingLabels.has(normalized)) {
+      expenses.push(makeExpense(preset.label.trim()));
+      existingLabels.add(normalized);
+    }
+  }
+
+  if (defaults.modeA === 'general' && !expenses.some((expense) => expense.generalFor === 'A')) {
+    expenses.push(makeExpense('Geral', 'A'));
+  }
+  if (defaults.modeB === 'general' && !expenses.some((expense) => expense.generalFor === 'B')) {
+    expenses.push(makeExpense('Geral', 'B'));
+  }
+
+  return { ...month, expenses };
+}
+
+function applyExpenseDefaults(
+  state: AppState,
+  defaults: ExpenseDefaults,
+  applyToExisting: boolean,
+): AppState {
+  if (!applyToExisting) return { ...state, expenseDefaults: defaults };
+
+  const generalPeople = (['A', 'B'] as const).filter(
+    (person) => defaults[`mode${person}`] === 'general',
+  );
+  const originalFixed = state.fixedExpenses;
+  const months = state.months.map((month) => {
+    let expenses = month.expenses.map((expense) => ({ ...expense }));
+
+    for (const person of generalPeople) {
+      const paidField = `paid${person}` as 'paidA' | 'paidB';
+      const existingGeneral = expenses.filter((expense) => expense.generalFor === person);
+      const generalTotal =
+        expenses
+          .filter((expense) => expense.generalFor === person || expense.splitMode !== 'manual')
+          .reduce((sum, expense) => sum + expense[paidField], 0) +
+        originalFixed
+          .filter((expense) => expense.startKey <= month.key && expense.splitMode !== 'manual')
+          .reduce((sum, expense) => sum + expense[paidField], 0);
+      const firstGeneral = existingGeneral[0];
+
+      expenses = expenses
+        .filter((expense, index, source) => {
+          if (expense.generalFor !== person) return true;
+          return source.findIndex((candidate) => candidate.generalFor === person) === index;
+        })
+        .map((expense) =>
+          expense.generalFor === person || expense.splitMode !== 'manual'
+            ? { ...expense, [paidField]: 0 }
+            : expense,
+        );
+
+      const generalIndex = expenses.findIndex((expense) => expense.generalFor === person);
+      if (generalIndex >= 0) {
+        expenses[generalIndex] = {
+          ...expenses[generalIndex],
+          label: 'Geral',
+          splitMode: 'inherit',
+          manualShareA: 5000,
+          [paidField]: generalTotal,
+        };
+      } else {
+        const generalExpense = firstGeneral ?? makeExpense('Geral', person);
+        expenses.push({
+          ...generalExpense,
+          label: 'Geral',
+          splitMode: 'inherit',
+          manualShareA: 5000,
+          [paidField]: generalTotal,
+        });
+      }
+    }
+
+    return addDefaultExpenseRows({ ...month, expenses }, defaults);
+  });
+
+  const fixedExpenses = state.fixedExpenses.map((expense) => ({
+    ...expense,
+    ...(defaults.modeA === 'general' && expense.splitMode !== 'manual' ? { paidA: 0 } : {}),
+    ...(defaults.modeB === 'general' && expense.splitMode !== 'manual' ? { paidB: 0 } : {}),
+  }));
+
+  return { ...state, schemaVersion: 3, expenseDefaults: defaults, months, fixedExpenses };
+}
+
 function makeBlankMonth(
   key: string,
   profile: AppState['profile'],
+  expenseDefaults: ExpenseDefaults,
   id = uid(),
 ): MonthRecord {
-  return {
+  return addDefaultExpenseRows({
     id,
     key,
     salaryA: profile.defaultSalaryA,
@@ -103,7 +239,7 @@ function makeBlankMonth(
     manualShareA: 5000,
     expenses: [],
     settlements: [],
-  };
+  }, expenseDefaults);
 }
 
 function createInitialState(): AppState {
@@ -114,13 +250,15 @@ function createInitialState(): AppState {
     defaultSalaryA: 0,
     defaultSalaryB: 0,
   };
+  const expenseDefaults = emptyExpenseDefaults();
   return {
-    schemaVersion: 2,
+    schemaVersion: 3,
     profile,
     fixedExpenses: [],
+    expenseDefaults,
     months: Array.from({ length: 12 }, (_, index) => {
       const key = year + '-' + String(index + 1).padStart(2, '0');
-      return makeBlankMonth(key, profile, 'month-' + key);
+      return makeBlankMonth(key, profile, expenseDefaults, 'month-' + key);
     }),
   };
 }
@@ -140,7 +278,10 @@ function isPristineSingleMonth(state: AppState) {
     month.manualShareA === 5000 &&
     month.expenses.length === 0 &&
     month.settlements.length === 0 &&
-    state.fixedExpenses.length === 0
+    state.fixedExpenses.length === 0 &&
+    state.expenseDefaults.presets.length === 0 &&
+    state.expenseDefaults.modeA === 'itemized' &&
+    state.expenseDefaults.modeB === 'itemized'
   );
 }
 
@@ -259,10 +400,12 @@ function PercentInput({
   value,
   onChange,
   label,
+  disabled = false,
 }: {
   value: number;
   onChange: (value: number) => void;
   label: string;
+  disabled?: boolean;
 }) {
   const show = (basisPoints: number) =>
     new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 2 }).format(basisPoints / 100);
@@ -279,6 +422,7 @@ function PercentInput({
       <span className="percent-control">
         <input
           aria-label={label}
+          disabled={disabled}
           inputMode="decimal"
           value={text}
           onBlur={() => {
@@ -365,6 +509,13 @@ export default function Home() {
     note: '',
   });
   const [bulkOpen, setBulkOpen] = useState(false);
+  const [expenseDefaultsOpen, setExpenseDefaultsOpen] = useState(false);
+  const [expenseDefaultsDraft, setExpenseDefaultsDraft] = useState<ExpenseDefaults>(() =>
+    emptyExpenseDefaults(),
+  );
+  const [fixedExpensesDraft, setFixedExpensesDraft] = useState<FixedExpense[]>([]);
+  const [newPresetLabel, setNewPresetLabel] = useState('');
+  const [applyDefaultsExisting, setApplyDefaultsExisting] = useState(true);
   const [bulkDraft, setBulkDraft] = useState<BulkDraft>(() => ({
     fromKey: currentMonthKey(),
     toKey: currentMonthKey(),
@@ -509,51 +660,111 @@ export default function Home() {
     });
   };
 
-  const updateFixedExpense = (id: string, patch: Partial<FixedExpense>) => {
-    setState((current) => ({
-      ...current,
-      fixedExpenses: current.fixedExpenses.map((expense) =>
-        expense.id === id ? { ...expense, ...patch } : expense,
-      ),
-    }));
-  };
-
-  const addExpense = (fixed = false) => {
+  const addExpense = () => {
     if (!selectedMonth) return;
-    const expense: Expense = {
-      id: uid(),
-      label: '',
-      paidA: 0,
-      paidB: 0,
-      splitMode: 'inherit',
-      manualShareA: 5000,
-    };
-    if (fixed) {
-      setState((current) => ({
-        ...current,
-        fixedExpenses: [...current.fixedExpenses, { ...expense, startKey: selectedMonth.key }],
-      }));
-      setToast(`Despesa fixa criada a partir de ${formatMonth(selectedMonth.key)}.`);
-      return;
-    }
+    const expense = makeExpense();
     updateMonth({
       expenses: [...selectedMonth.expenses, expense],
     });
   };
 
-  const removeExpense = (expense: Expense, fixed: boolean) => {
-    const message = fixed
-      ? `Excluir a despesa fixa “${expense.label || 'Sem descrição'}” de todos os meses?`
-      : `Excluir a despesa “${expense.label || 'Sem descrição'}”?`;
-    if (!window.confirm(message)) return;
-    if (fixed) {
-      setState((current) => ({
-        ...current,
-        fixedExpenses: current.fixedExpenses.filter((item) => item.id !== expense.id),
-      }));
-      setToast('Despesa fixa excluída.');
+  const openExpenseDefaults = () => {
+    setExpenseDefaultsDraft({
+      ...state.expenseDefaults,
+      presets: state.expenseDefaults.presets.map((preset) => ({ ...preset })),
+    });
+    setFixedExpensesDraft(state.fixedExpenses.map((expense) => ({ ...expense })));
+    setNewPresetLabel('');
+    setApplyDefaultsExisting(true);
+    setExpenseDefaultsOpen(true);
+  };
+
+  const addExpensePreset = () => {
+    const label = newPresetLabel.trim();
+    if (!label) return;
+    if (
+      expenseDefaultsDraft.presets.some(
+        (preset) => preset.label.trim().toLocaleLowerCase('pt-BR') === label.toLocaleLowerCase('pt-BR'),
+      )
+    ) {
+      setToast('Esse gasto padrão já existe.');
       return;
     }
+    setExpenseDefaultsDraft((current) => ({
+      ...current,
+      presets: [...current.presets, { id: uid(), label, forA: true, forB: false }],
+    }));
+    setNewPresetLabel('');
+  };
+
+  const addFixedExpenseDraft = () => {
+    setFixedExpensesDraft((current) => [
+      ...current,
+      { ...makeExpense(), startKey: selectedMonth?.key ?? currentMonthKey() },
+    ]);
+  };
+
+  const updateFixedExpenseDraft = (id: string, patch: Partial<FixedExpense>) => {
+    setFixedExpensesDraft((current) =>
+      current.map((expense) => (expense.id === id ? { ...expense, ...patch } : expense)),
+    );
+  };
+
+  const saveExpenseDefaults = () => {
+    const cleaned: ExpenseDefaults = {
+      ...expenseDefaultsDraft,
+      presets: expenseDefaultsDraft.presets
+        .map((preset) => ({ ...preset, label: preset.label.trim() }))
+        .filter((preset) => preset.label),
+    };
+    const cleanedFixed = fixedExpensesDraft.map((expense) => ({
+      ...expense,
+      label: expense.label.trim(),
+    }));
+    if (cleanedFixed.some((expense) => !expense.label)) {
+      setToast('Dê um nome para cada despesa fixa.');
+      return;
+    }
+    if (cleanedFixed.some((expense) => !/^\d{4}-(0[1-9]|1[0-2])$/.test(expense.startKey))) {
+      setToast('Escolha o mês inicial de cada despesa fixa.');
+      return;
+    }
+    if (
+      !applyDefaultsExisting &&
+      ((cleaned.modeA === 'general' &&
+        cleanedFixed.some((expense) => expense.splitMode !== 'manual' && expense.paidA > 0)) ||
+        (cleaned.modeB === 'general' &&
+          cleanedFixed.some((expense) => expense.splitMode !== 'manual' && expense.paidB > 0)))
+    ) {
+      setToast('Aplique aos meses existentes para consolidar também as despesas fixas.');
+      return;
+    }
+    const willConsolidate =
+      applyDefaultsExisting && (cleaned.modeA === 'general' || cleaned.modeB === 'general');
+    if (
+      willConsolidate &&
+      !window.confirm(
+        'Consolidar os valores já lançados nas linhas “Geral”? Totais e saldos serão preservados; despesas com rateio próprio continuarão separadas.',
+      )
+    ) return;
+
+    setState((current) =>
+      applyExpenseDefaults(
+        { ...current, fixedExpenses: cleanedFixed },
+        cleaned,
+        applyDefaultsExisting,
+      ),
+    );
+    setExpenseDefaultsOpen(false);
+    setToast(
+      applyDefaultsExisting
+        ? 'Padrões aplicados aos meses existentes.'
+        : 'Padrões salvos para os próximos meses.',
+    );
+  };
+
+  const removeExpense = (expense: Expense) => {
+    if (!window.confirm(`Excluir a despesa “${expense.label || 'Sem descrição'}”?`)) return;
     updateMonth({
       expenses: selectedMonth.expenses.filter((item) => item.id !== expense.id),
     });
@@ -584,7 +795,7 @@ export default function Home() {
     const month =
       copyPrevious && previous
         ? (cloneMonth(previous, newMonthKey, uid) as MonthRecord)
-        : makeBlankMonth(newMonthKey, state.profile);
+        : makeBlankMonth(newMonthKey, state.profile, state.expenseDefaults);
 
     setState((current) => ({ ...current, months: [...current.months, month] }));
     setSelectedKey(newMonthKey);
@@ -617,7 +828,7 @@ export default function Home() {
 
     const remaining = state.months.filter((month) => month.id !== target.id);
     if (remaining.length === 0) {
-      const fresh = makeBlankMonth(currentMonthKey(), state.profile);
+      const fresh = makeBlankMonth(currentMonthKey(), state.profile, state.expenseDefaults);
       setState((current) => ({ ...current, months: [fresh] }));
       setSelectedKey(fresh.key);
     } else {
@@ -1105,10 +1316,10 @@ export default function Home() {
                 <p>Fixas e mensais juntas. Cada linha pode ter um rateio próprio.</p>
               </div>
               <div className="button-row panel-actions">
-                <button className="button button--secondary" onClick={() => addExpense(true)} type="button">
-                  Adicionar fixa
+                <button className="button button--secondary" onClick={openExpenseDefaults} type="button">
+                  Padrões
                 </button>
-                <button className="button button--dark" onClick={() => addExpense(false)} type="button">
+                <button className="button button--dark" onClick={addExpense} type="button">
                   Adicionar despesa
                 </button>
               </div>
@@ -1125,35 +1336,56 @@ export default function Home() {
                   <span className="sr-only" role="columnheader">Ações</span>
                 </div>
                 {visibleExpenses.map((expense) => {
-                  const update = expense.fixed ? updateFixedExpense : updateExpense;
+                  const update = updateExpense;
+                  const generalPerson = expense.generalFor === 'A' ? personA : personB;
                   return (
                     <div className="expense-row" key={`${expense.fixed ? 'fixed' : 'month'}-${expense.id}`} role="row">
                       <label className="description-field">
                         <span className="field-label mobile-only">Descrição</span>
                         <span className="description-control">
-                          <input
-                            aria-label="Descrição da despesa"
-                            onChange={(event) => update(expense.id, { label: event.target.value })}
-                            placeholder="Ex.: aluguel"
-                            value={expense.label}
-                          />
+                          {expense.generalFor ? (
+                            <span className="general-label" aria-label={`Gasto geral de ${generalPerson}`}>
+                              Geral
+                            </span>
+                          ) : expense.fixed ? (
+                            <span className="fixed-label">{expense.label || 'Sem descrição'}</span>
+                          ) : (
+                            <input
+                              aria-label="Descrição da despesa"
+                              onChange={(event) => update(expense.id, { label: event.target.value })}
+                              placeholder="Ex.: aluguel"
+                              value={expense.label}
+                            />
+                          )}
+                          {expense.generalFor && <small>Total informado por {generalPerson}</small>}
                           {expense.fixed && <small>Fixa desde {formatMonth(expense.startKey)}</small>}
                         </span>
                       </label>
-                      <MoneyInput
-                        label={`Pago por ${personA}`}
-                        onChange={(value) => update(expense.id, { paidA: value })}
-                        value={expense.paidA}
-                      />
-                      <MoneyInput
-                        label={`Pago por ${personB}`}
-                        onChange={(value) => update(expense.id, { paidB: value })}
-                        value={expense.paidB}
-                      />
+                      {expense.generalFor === 'B' ? (
+                        <div className="not-applicable" role="cell"><span>—</span></div>
+                      ) : (
+                        <MoneyInput
+                          disabled={expense.fixed}
+                          label={`Pago por ${personA}`}
+                          onChange={(value) => update(expense.id, { paidA: value })}
+                          value={expense.paidA}
+                        />
+                      )}
+                      {expense.generalFor === 'A' ? (
+                        <div className="not-applicable" role="cell"><span>—</span></div>
+                      ) : (
+                        <MoneyInput
+                          disabled={expense.fixed}
+                          label={`Pago por ${personB}`}
+                          onChange={(value) => update(expense.id, { paidB: value })}
+                          value={expense.paidB}
+                        />
+                      )}
                       <div className="expense-split-cell" role="cell">
                         <span className="field-label mobile-only">Rateio</span>
                         <select
                           aria-label={`Rateio de ${expense.label || 'despesa'}`}
+                          disabled={expense.fixed || Boolean(expense.generalFor)}
                           onChange={(event) =>
                             update(expense.id, {
                               splitMode: event.target.value as Expense['splitMode'],
@@ -1166,6 +1398,7 @@ export default function Home() {
                         </select>
                         {expense.splitMode === 'manual' && (
                           <PercentInput
+                            disabled={expense.fixed}
                             label={`Parte de ${personA}`}
                             onChange={(value) => update(expense.id, { manualShareA: value })}
                             value={expense.manualShareA}
@@ -1176,14 +1409,18 @@ export default function Home() {
                         <span className="field-label mobile-only">Total</span>
                         <strong>{expense.paidA + expense.paidB > 0 ? money(expense.paidA + expense.paidB) : '—'}</strong>
                       </div>
-                      <button
-                        aria-label={`Excluir ${expense.label || 'despesa'}`}
-                        className="icon-button"
-                        onClick={() => removeExpense(expense, expense.fixed)}
-                        type="button"
-                      >
-                        ×
-                      </button>
+                      {expense.fixed ? (
+                        <span aria-label="Despesa fixa configurada nos padrões" className="fixed-marker" role="img" title="Configurada nos padrões">F</span>
+                      ) : (
+                        <button
+                          aria-label={`Excluir ${expense.generalFor ? `gasto geral de ${generalPerson}` : expense.label || 'despesa'}`}
+                          className="icon-button"
+                          onClick={() => removeExpense(expense)}
+                          type="button"
+                        >
+                          ×
+                        </button>
+                      )}
                     </div>
                   );
                 })}
@@ -1197,11 +1434,11 @@ export default function Home() {
                 <span className="empty-mark" aria-hidden="true">+</span>
                 <div>
                   <strong>Nenhuma despesa neste mês</strong>
-                  <small>Adicione uma despesa mensal ou uma que se repete.</small>
+                  <small>Adicione uma despesa mensal ou configure seus padrões.</small>
                 </div>
                 <div className="button-row">
-                  <button className="text-button" onClick={() => addExpense(false)} type="button">Adicionar despesa</button>
-                  <button className="text-button" onClick={() => addExpense(true)} type="button">Adicionar fixa</button>
+                  <button className="text-button" onClick={addExpense} type="button">Adicionar despesa</button>
+                  <button className="text-button" onClick={openExpenseDefaults} type="button">Configurar padrões</button>
                 </div>
               </div>
             )}
@@ -1352,6 +1589,268 @@ export default function Home() {
               <p>Remove todo o histórico salvo neste navegador.</p>
               <button className="button button--danger" onClick={clearAll} type="button">Apagar tudo</button>
             </section>
+          </div>
+        </Modal>
+      )}
+
+      {expenseDefaultsOpen && (
+        <Modal onClose={() => setExpenseDefaultsOpen(false)} title="Padrões de despesas">
+          <div className="modal-content">
+            <section className="settings-section">
+              <h3>Como cada pessoa informa os gastos</h3>
+              <p>Use despesas separadas ou um único total “Geral”.</p>
+              <div className="entry-mode-grid">
+                {(['A', 'B'] as const).map((person) => {
+                  const modeField = `mode${person}` as 'modeA' | 'modeB';
+                  const selectedMode = expenseDefaultsDraft[modeField];
+                  const personName = person === 'A' ? personA : personB;
+                  return (
+                    <div className="entry-mode-card" key={person}>
+                      <strong>{personName}</strong>
+                      <div className="segmented" aria-label={`Forma de lançar gastos de ${personName}`}>
+                        <button
+                          aria-pressed={selectedMode === 'itemized'}
+                          className={selectedMode === 'itemized' ? 'active' : ''}
+                          onClick={() =>
+                            setExpenseDefaultsDraft((current) => ({
+                              ...current,
+                              [modeField]: 'itemized',
+                            }))
+                          }
+                          type="button"
+                        >
+                          Separados
+                        </button>
+                        <button
+                          aria-pressed={selectedMode === 'general'}
+                          className={selectedMode === 'general' ? 'active' : ''}
+                          onClick={() =>
+                            setExpenseDefaultsDraft((current) => ({
+                              ...current,
+                              [modeField]: 'general',
+                            }))
+                          }
+                          type="button"
+                        >
+                          Geral
+                        </button>
+                      </div>
+                      <small>
+                        {selectedMode === 'general'
+                          ? `Uma linha recebe o total pago por ${personName}.`
+                          : 'Os padrões marcados aparecem como linhas separadas.'}
+                      </small>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+
+            <section className="settings-section">
+              <h3>Gastos padrão por pessoa</h3>
+              <p>Marque quem costuma informar cada gasto. O mesmo nome vira uma única linha.</p>
+              {expenseDefaultsDraft.presets.length > 0 ? (
+                <div className="preset-table" role="table" aria-label="Gastos padrão por pessoa">
+                  <div className="preset-head" role="row">
+                    <span role="columnheader">Gasto</span>
+                    <span role="columnheader">{personA}</span>
+                    <span role="columnheader">{personB}</span>
+                    <span className="sr-only" role="columnheader">Ações</span>
+                  </div>
+                  {expenseDefaultsDraft.presets.map((preset) => (
+                    <div className="preset-row" key={preset.id} role="row">
+                      <input
+                        aria-label="Nome do gasto padrão"
+                        maxLength={60}
+                        onChange={(event) =>
+                          setExpenseDefaultsDraft((current) => ({
+                            ...current,
+                            presets: current.presets.map((item) =>
+                              item.id === preset.id ? { ...item, label: event.target.value } : item,
+                            ),
+                          }))
+                        }
+                        value={preset.label}
+                      />
+                      <label className="preset-check">
+                        <input
+                          aria-label={`${preset.label} para ${personA}`}
+                          checked={preset.forA}
+                          disabled={expenseDefaultsDraft.modeA === 'general'}
+                          onChange={(event) =>
+                            setExpenseDefaultsDraft((current) => ({
+                              ...current,
+                              presets: current.presets.map((item) =>
+                                item.id === preset.id ? { ...item, forA: event.target.checked } : item,
+                              ),
+                            }))
+                          }
+                          type="checkbox"
+                        />
+                      </label>
+                      <label className="preset-check">
+                        <input
+                          aria-label={`${preset.label} para ${personB}`}
+                          checked={preset.forB}
+                          disabled={expenseDefaultsDraft.modeB === 'general'}
+                          onChange={(event) =>
+                            setExpenseDefaultsDraft((current) => ({
+                              ...current,
+                              presets: current.presets.map((item) =>
+                                item.id === preset.id ? { ...item, forB: event.target.checked } : item,
+                              ),
+                            }))
+                          }
+                          type="checkbox"
+                        />
+                      </label>
+                      <button
+                        aria-label={`Remover padrão ${preset.label}`}
+                        className="icon-button preset-remove"
+                        onClick={() =>
+                          setExpenseDefaultsDraft((current) => ({
+                            ...current,
+                            presets: current.presets.filter((item) => item.id !== preset.id),
+                          }))
+                        }
+                        type="button"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="empty-state empty-state--small">Nenhum gasto padrão configurado</div>
+              )}
+              <div className="preset-add">
+                <label className="text-field">
+                  <span>Novo gasto padrão</span>
+                  <input
+                    maxLength={60}
+                    onChange={(event) => setNewPresetLabel(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') {
+                        event.preventDefault();
+                        addExpensePreset();
+                      }
+                    }}
+                    placeholder="Ex.: comida"
+                    value={newPresetLabel}
+                  />
+                </label>
+                <button className="button button--secondary" onClick={addExpensePreset} type="button">
+                  Adicionar
+                </button>
+              </div>
+            </section>
+
+            <section className="settings-section">
+              <h3>Despesas fixas</h3>
+              <p>São configuradas aqui e aparecem automaticamente a partir do mês escolhido.</p>
+              {fixedExpensesDraft.length > 0 ? (
+                <div className="fixed-config-list">
+                  {fixedExpensesDraft.map((expense, index) => (
+                    <article className="fixed-config-card" key={expense.id}>
+                      <div className="fixed-config-heading">
+                        <strong>Fixa {index + 1}</strong>
+                        <button
+                          className="text-button text-button--danger"
+                          onClick={() =>
+                            setFixedExpensesDraft((current) =>
+                              current.filter((item) => item.id !== expense.id),
+                            )
+                          }
+                          type="button"
+                        >
+                          Excluir
+                        </button>
+                      </div>
+                      <div className="settings-grid">
+                        <label className="text-field">
+                          <span>Descrição</span>
+                          <input
+                            maxLength={60}
+                            onChange={(event) =>
+                              updateFixedExpenseDraft(expense.id, { label: event.target.value })
+                            }
+                            placeholder="Ex.: aluguel"
+                            value={expense.label}
+                          />
+                        </label>
+                        <label className="text-field">
+                          <span>A partir de</span>
+                          <input
+                            onChange={(event) =>
+                              updateFixedExpenseDraft(expense.id, { startKey: event.target.value })
+                            }
+                            type="month"
+                            value={expense.startKey}
+                          />
+                        </label>
+                        <MoneyInput
+                          disabled={expenseDefaultsDraft.modeA === 'general'}
+                          label={`Pago por ${personA}`}
+                          onChange={(value) => updateFixedExpenseDraft(expense.id, { paidA: value })}
+                          value={expense.paidA}
+                        />
+                        <MoneyInput
+                          disabled={expenseDefaultsDraft.modeB === 'general'}
+                          label={`Pago por ${personB}`}
+                          onChange={(value) => updateFixedExpenseDraft(expense.id, { paidB: value })}
+                          value={expense.paidB}
+                        />
+                        <label className="text-field">
+                          <span>Rateio</span>
+                          <select
+                            onChange={(event) =>
+                              updateFixedExpenseDraft(expense.id, {
+                                splitMode: event.target.value as Expense['splitMode'],
+                              })
+                            }
+                            value={expense.splitMode}
+                          >
+                            <option value="inherit">Padrão do mês</option>
+                            <option value="manual">Personalizado</option>
+                          </select>
+                        </label>
+                        {expense.splitMode === 'manual' && (
+                          <PercentInput
+                            label={`Parte de ${personA}`}
+                            onChange={(value) =>
+                              updateFixedExpenseDraft(expense.id, { manualShareA: value })
+                            }
+                            value={expense.manualShareA}
+                          />
+                        )}
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              ) : (
+                <div className="empty-state empty-state--small">Nenhuma despesa fixa configurada</div>
+              )}
+              <button className="button button--secondary" onClick={addFixedExpenseDraft} type="button">
+                Adicionar despesa fixa
+              </button>
+            </section>
+
+            <label className="check-row">
+              <input
+                checked={applyDefaultsExisting}
+                onChange={(event) => setApplyDefaultsExisting(event.target.checked)}
+                type="checkbox"
+              />
+              <span>
+                <strong>Aplicar também aos meses existentes</strong>
+                <small>Adiciona as linhas que faltam e consolida os valores de quem usa “Geral”, sem mudar totais ou saldos.</small>
+              </span>
+            </label>
+
+            <div className="modal-footer">
+              <button className="button button--secondary" onClick={() => setExpenseDefaultsOpen(false)} type="button">Cancelar</button>
+              <button className="button button--dark" onClick={saveExpenseDefaults} type="button">Salvar padrões</button>
+            </div>
           </div>
         </Modal>
       )}

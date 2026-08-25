@@ -5,9 +5,33 @@ const isRecord = (value) =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 export function validateBackup(value) {
-  if (!isRecord(value) || ![1, 2].includes(value.schemaVersion)) return false;
+  if (!isRecord(value) || ![1, 2, 3].includes(value.schemaVersion)) return false;
   if (!isRecord(value.profile) || !Array.isArray(value.months) || value.months.length === 0) return false;
-  if (value.schemaVersion === 2 && !Array.isArray(value.fixedExpenses)) return false;
+  if (value.schemaVersion >= 2 && !Array.isArray(value.fixedExpenses)) return false;
+
+  if (value.schemaVersion === 3) {
+    const defaults = value.expenseDefaults;
+    if (
+      !isRecord(defaults) ||
+      !["itemized", "general"].includes(defaults.modeA) ||
+      !["itemized", "general"].includes(defaults.modeB) ||
+      !Array.isArray(defaults.presets)
+    ) return false;
+
+    const presetIds = new Set();
+    for (const preset of defaults.presets) {
+      if (
+        !isRecord(preset) ||
+        typeof preset.id !== "string" ||
+        presetIds.has(preset.id) ||
+        typeof preset.label !== "string" ||
+        !preset.label.trim() ||
+        typeof preset.forA !== "boolean" ||
+        typeof preset.forB !== "boolean"
+      ) return false;
+      presetIds.add(preset.id);
+    }
+  }
 
   const profile = value.profile;
   if (
@@ -47,7 +71,8 @@ export function validateBackup(value) {
         (expense.manualShareA !== undefined &&
           (!Number.isInteger(expense.manualShareA) ||
             expense.manualShareA < 0 ||
-            expense.manualShareA > 10000))
+            expense.manualShareA > 10000)) ||
+        (expense.generalFor !== undefined && !["A", "B"].includes(expense.generalFor))
       ) return false;
     }
 
@@ -76,17 +101,49 @@ export function validateBackup(value) {
       !["inherit", "manual"].includes(expense.splitMode) ||
       !Number.isInteger(expense.manualShareA) ||
       expense.manualShareA < 0 ||
-      expense.manualShareA > 10000
+      expense.manualShareA > 10000 ||
+      (expense.generalFor !== undefined && !["A", "B"].includes(expense.generalFor))
     ) return false;
   }
   return true;
 }
 
+function inferExpenseDefaults(value) {
+  const labels = new Map();
+  const expenses = [
+    ...value.months.flatMap((month) => month.expenses),
+    ...(value.fixedExpenses ?? []),
+  ];
+
+  for (const expense of expenses) {
+    const label = expense.label.trim();
+    if (!label || expense.generalFor) continue;
+    const normalized = label.toLocaleLowerCase("pt-BR");
+    const current = labels.get(normalized) ?? {
+      id: `preset-${labels.size + 1}`,
+      label,
+      forA: false,
+      forB: false,
+    };
+    current.forA ||= expense.paidA > 0;
+    current.forB ||= expense.paidB > 0;
+    labels.set(normalized, current);
+  }
+
+  return {
+    modeA: "itemized",
+    modeB: "itemized",
+    presets: [...labels.values()],
+  };
+}
+
 export function parseBackup(text) {
   const parsed = JSON.parse(text);
   if (!validateBackup(parsed)) throw new Error("Backup inválido");
-  if (parsed.schemaVersion === 1) {
-    return {
+  if (parsed.schemaVersion === 3) return parsed;
+
+  const versionTwo = parsed.schemaVersion === 1
+    ? {
       ...parsed,
       schemaVersion: 2,
       fixedExpenses: [],
@@ -98,9 +155,14 @@ export function parseBackup(text) {
           manualShareA: expense.manualShareA ?? 5000,
         })),
       })),
-    };
-  }
-  return parsed;
+    }
+    : parsed;
+
+  return {
+    ...versionTwo,
+    schemaVersion: 3,
+    expenseDefaults: inferExpenseDefaults(versionTwo),
+  };
 }
 
 export function parseLocalizedMoney(value) {

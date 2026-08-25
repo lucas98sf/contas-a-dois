@@ -657,6 +657,54 @@ input, select { color: var(--ink); }
   font-weight: 650;
 }
 
+.general-label {
+  min-height: 42px;
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--ink);
+  border-radius: 10px;
+  padding: 0 11px;
+  background: var(--ink);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 760;
+}
+
+.fixed-label {
+  min-height: 42px;
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0 11px;
+  background: #f3f3f1;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.fixed-marker {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 850;
+}
+
+.not-applicable {
+  min-height: 42px;
+  display: grid;
+  place-items: center;
+  border: 1px dashed var(--line-strong);
+  border-radius: 10px;
+  background: #fafaf9;
+  color: var(--muted);
+}
+
 .expense-split-cell {
   display: grid;
   gap: 7px;
@@ -815,7 +863,7 @@ input, select { color: var(--ink); }
 }
 
 .modal {
-  width: min(560px, 100%);
+  width: min(680px, 100%);
   max-height: min(760px, calc(100vh - 40px));
   overflow: auto;
   border-radius: 18px;
@@ -908,6 +956,102 @@ input, select { color: var(--ink); }
 .check-row span { display: flex; flex-direction: column; gap: 3px; }
 .check-row strong { font-size: 13px; }
 .check-row small { color: var(--muted); font-size: 11px; line-height: 1.4; }
+
+.entry-mode-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.entry-mode-card {
+  display: grid;
+  gap: 10px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  padding: 14px;
+  background: #f8f8f7;
+}
+
+.entry-mode-card > strong { font-size: 13px; }
+.entry-mode-card > small { color: var(--muted); font-size: 11px; line-height: 1.4; }
+.entry-mode-card .segmented { width: 100%; }
+.entry-mode-card .segmented button { flex: 1; }
+
+.preset-table {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.preset-head,
+.preset-row {
+  display: grid;
+  grid-template-columns: minmax(150px, 1fr) minmax(72px, .45fr) minmax(72px, .45fr) 42px;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 11px;
+}
+
+.preset-head {
+  background: #f8f8f7;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 780;
+  letter-spacing: .05em;
+  text-transform: uppercase;
+}
+
+.preset-head span:not(:first-child) { text-align: center; }
+.preset-row { border-top: 1px solid var(--line); }
+
+.preset-row > input {
+  width: 100%;
+  min-width: 0;
+  height: 38px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 0 10px;
+  background: #fff;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.preset-check { display: grid; place-items: center; }
+.preset-check input { width: 18px; height: 18px; accent-color: var(--ink); }
+.preset-check input:disabled { opacity: .35; }
+.preset-remove { width: 32px; height: 32px; justify-self: end; }
+
+.preset-add {
+  margin-top: 14px;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: end;
+  gap: 10px;
+}
+
+.fixed-config-list {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.fixed-config-card {
+  display: grid;
+  gap: 13px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  padding: 14px;
+  background: #f8f8f7;
+}
+
+.fixed-config-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.fixed-config-heading strong { font-size: 13px; }
 
 .toast {
   position: fixed;
@@ -1009,6 +1153,12 @@ input, select { color: var(--ink); }
   .calculation-lines { grid-template-columns: 1fr; }
   .calculation-lines > div + div { border-left: 0; border-top: 1px solid var(--line); }
   .settings-grid { grid-template-columns: 1fr; }
+  .entry-mode-grid { grid-template-columns: 1fr; }
+  .preset-head,
+  .preset-row { grid-template-columns: minmax(100px, 1fr) 54px 54px 34px; padding-inline: 8px; }
+  .preset-head { font-size: 9px; }
+  .preset-add { grid-template-columns: 1fr; }
+  .preset-add .button { width: 100%; }
   .modal-backdrop { padding: 10px; }
   .modal { max-height: calc(100vh - 20px); }
   .settlement-item { align-items: flex-start; flex-direction: column; }
