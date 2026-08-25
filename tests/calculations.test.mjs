@@ -36,6 +36,43 @@ test("permite o rateio manual 80/20", () => {
   assert.equal(result.monthBalance, 15_642);
 });
 
+test("permite rateio 50/50 em uma despesa específica", () => {
+  const result = calculateMonth(
+    month({
+      expenses: [{
+        id: "food",
+        label: "Comida",
+        paidA: 10_000,
+        paidB: 0,
+        splitMode: "manual",
+        manualShareA: 5_000,
+      }],
+    }),
+  );
+  assert.equal(result.targetA, 5_000);
+  assert.equal(result.targetB, 5_000);
+  assert.equal(result.targetA + result.targetB, result.total);
+});
+
+test("inclui despesas fixas a partir do mês configurado", () => {
+  const months = [
+    month({ id: "jan", key: "2026-01", expenses: [] }),
+    month({ id: "feb", key: "2026-02", expenses: [] }),
+  ];
+  const fixed = [{
+    id: "rent",
+    label: "Aluguel",
+    paidA: 100_000,
+    paidB: 0,
+    splitMode: "inherit",
+    manualShareA: 5_000,
+    startKey: "2026-02",
+  }];
+  const result = calculateTimeline(months, fixed);
+  assert.equal(result[0].total, 0);
+  assert.equal(result[1].total, 100_000);
+});
+
 test("conserva cada centavo no arredondamento", () => {
   const result = calculateMonth(
     month({
@@ -110,14 +147,25 @@ test("aceita moeda em formato brasileiro", () => {
   assert.equal(parseLocalizedMoney("1234.56"), 123_456);
 });
 
+test("aceita moeda em formato internacional e exibição sem separador", () => {
+  assert.equal(parseLocalizedMoney("$1,234.56"), 123_456);
+  assert.equal(parseLocalizedMoney("1,234"), 123_400);
+  assert.equal(parseLocalizedMoney("12.000"), 1_200_000);
+  assert.equal(parseLocalizedMoney("12000"), 1_200_000);
+});
+
 test("faz round-trip do backup e rejeita dados inválidos", () => {
   const backup = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     profile: { personA: "A", personB: "B", defaultSalaryA: 100, defaultSalaryB: 200 },
     months: [month()],
+    fixedExpenses: [],
   };
   assert.equal(validateBackup(backup), true);
   assert.deepEqual(parseBackup(JSON.stringify(backup)), backup);
+  const migrated = parseBackup(JSON.stringify({ ...backup, schemaVersion: 1, fixedExpenses: undefined }));
+  assert.equal(migrated.schemaVersion, 2);
+  assert.deepEqual(migrated.fixedExpenses, []);
   assert.equal(validateBackup({ ...backup, months: [] }), false);
-  assert.throws(() => parseBackup(JSON.stringify({ ...backup, schemaVersion: 2 })));
+  assert.throws(() => parseBackup(JSON.stringify({ ...backup, schemaVersion: 3 })));
 });

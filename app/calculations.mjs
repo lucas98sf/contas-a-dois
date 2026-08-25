@@ -5,8 +5,9 @@ const isRecord = (value) =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 export function validateBackup(value) {
-  if (!isRecord(value) || value.schemaVersion !== 1) return false;
+  if (!isRecord(value) || ![1, 2].includes(value.schemaVersion)) return false;
   if (!isRecord(value.profile) || !Array.isArray(value.months) || value.months.length === 0) return false;
+  if (value.schemaVersion === 2 && !Array.isArray(value.fixedExpenses)) return false;
 
   const profile = value.profile;
   if (
@@ -41,7 +42,12 @@ export function validateBackup(value) {
         typeof expense.id !== "string" ||
         typeof expense.label !== "string" ||
         !isFiniteNonNegative(expense.paidA) ||
-        !isFiniteNonNegative(expense.paidB)
+        !isFiniteNonNegative(expense.paidB) ||
+        (expense.splitMode !== undefined && !["inherit", "manual"].includes(expense.splitMode)) ||
+        (expense.manualShareA !== undefined &&
+          (!Number.isInteger(expense.manualShareA) ||
+            expense.manualShareA < 0 ||
+            expense.manualShareA > 10000))
       ) return false;
     }
 
@@ -57,28 +63,92 @@ export function validateBackup(value) {
       ) return false;
     }
   }
+
+  for (const expense of value.fixedExpenses ?? []) {
+    if (
+      !isRecord(expense) ||
+      typeof expense.id !== "string" ||
+      typeof expense.label !== "string" ||
+      !isFiniteNonNegative(expense.paidA) ||
+      !isFiniteNonNegative(expense.paidB) ||
+      typeof expense.startKey !== "string" ||
+      !/^\d{4}-(0[1-9]|1[0-2])$/.test(expense.startKey) ||
+      !["inherit", "manual"].includes(expense.splitMode) ||
+      !Number.isInteger(expense.manualShareA) ||
+      expense.manualShareA < 0 ||
+      expense.manualShareA > 10000
+    ) return false;
+  }
   return true;
 }
 
 export function parseBackup(text) {
   const parsed = JSON.parse(text);
   if (!validateBackup(parsed)) throw new Error("Backup inválido");
+  if (parsed.schemaVersion === 1) {
+    return {
+      ...parsed,
+      schemaVersion: 2,
+      fixedExpenses: [],
+      months: parsed.months.map((month) => ({
+        ...month,
+        expenses: month.expenses.map((expense) => ({
+          ...expense,
+          splitMode: expense.splitMode ?? "inherit",
+          manualShareA: expense.manualShareA ?? 5000,
+        })),
+      })),
+    };
+  }
   return parsed;
 }
 
 export function parseLocalizedMoney(value) {
-  const text = String(value ?? "").trim().replace(/\s/g, "").replace(/^R\$/i, "");
+  const text = String(value ?? "")
+    .trim()
+    .replace(/\s/g, "")
+    .replace(/^(R\$|US\$|\$)/i, "")
+    .replace(/[^0-9.,-]/g, "");
   if (!text) return 0;
-  const normalized = text.includes(",")
-    ? text.replace(/\./g, "").replace(",", ".")
-    : text;
-  const parsed = Number(normalized.replace(/[^0-9.]/g, ""));
+  if (text.includes("-")) return 0;
+
+  const lastComma = text.lastIndexOf(",");
+  const lastDot = text.lastIndexOf(".");
+  let decimalSeparator = "";
+  if (lastComma >= 0 && lastDot >= 0) {
+    decimalSeparator = lastComma > lastDot ? "," : ".";
+  } else {
+    const separator = lastComma >= 0 ? "," : lastDot >= 0 ? "." : "";
+    if (separator) {
+      const parts = text.split(separator);
+      const finalDigits = parts.at(-1)?.length ?? 0;
+      if (parts.length === 2 && finalDigits > 0 && finalDigits <= 2) decimalSeparator = separator;
+    }
+  }
+
+  let normalized;
+  if (decimalSeparator) {
+    const decimalIndex = text.lastIndexOf(decimalSeparator);
+    const integerPart = text.slice(0, decimalIndex).replace(/[.,]/g, "");
+    const decimalPart = text.slice(decimalIndex + 1).replace(/[.,]/g, "");
+    normalized = `${integerPart || "0"}.${decimalPart}`;
+  } else {
+    normalized = text.replace(/[.,]/g, "");
+  }
+
+  const parsed = Number(normalized);
   if (!Number.isFinite(parsed) || parsed < 0) return 0;
   return Math.round(parsed * 100);
 }
 
-export function calculateMonth(month) {
-  const expenses = Array.isArray(month.expenses) ? month.expenses : [];
+export function calculateMonth(month, fixedExpenses = []) {
+  const recurring = Array.isArray(fixedExpenses)
+    ? fixedExpenses.filter((expense) => expense.startKey <= month.key)
+    : [];
+  const expenses = [
+    ...(Array.isArray(month.expenses) ? month.expenses : []),
+    ...recurring,
+  ];
   const paidA = expenses.reduce(
     (sum, expense) => sum + (isFiniteNonNegative(expense.paidA) ? expense.paidA : 0),
     0,
@@ -131,7 +201,38 @@ export function calculateMonth(month) {
     };
   }
 
-  const targetA = Math.round(total * shareA);
+  let inheritedTotal = 0;
+  let customTargetA = 0;
+  for (const expense of expenses) {
+    const expenseTotal =
+      (isFiniteNonNegative(expense.paidA) ? expense.paidA : 0) +
+      (isFiniteNonNegative(expense.paidB) ? expense.paidB : 0);
+    if (expense.splitMode === "manual") {
+      if (
+        !Number.isInteger(expense.manualShareA) ||
+        expense.manualShareA < 0 ||
+        expense.manualShareA > 10000
+      ) {
+        return {
+          valid: false,
+          error: "Uma despesa tem percentual inválido.",
+          total,
+          paidA,
+          paidB,
+          shareA: 0,
+          shareB: 0,
+          targetA: 0,
+          targetB: 0,
+          monthBalance: 0,
+        };
+      }
+      customTargetA += Math.round(expenseTotal * (expense.manualShareA / 10000));
+    } else {
+      inheritedTotal += expenseTotal;
+    }
+  }
+
+  const targetA = Math.round(inheritedTotal * shareA) + customTargetA;
   const targetB = total - targetA;
 
   return {
@@ -153,12 +254,12 @@ export function settlementEffect(settlement) {
   return settlement.direction === "B_TO_A" ? -amount : amount;
 }
 
-export function calculateTimeline(months) {
+export function calculateTimeline(months, fixedExpenses = []) {
   let cumulative = 0;
   return [...months]
     .sort((a, b) => a.key.localeCompare(b.key))
     .map((month) => {
-      const calculation = calculateMonth(month);
+      const calculation = calculateMonth(month, fixedExpenses);
       const settlementDelta = (month.settlements ?? []).reduce(
         (sum, settlement) => sum + settlementEffect(settlement),
         0,

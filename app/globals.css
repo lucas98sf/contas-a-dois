@@ -358,6 +358,13 @@ input, select { color: var(--ink); }
   letter-spacing: -.055em;
 }
 
+.workspace-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 .summary-grid {
   margin-bottom: 16px;
   display: grid;
@@ -602,7 +609,7 @@ input, select { color: var(--ink); }
 .expense-head,
 .expense-row {
   display: grid;
-  grid-template-columns: minmax(160px, 1.5fr) minmax(145px, 1fr) minmax(145px, 1fr) 110px 34px;
+  grid-template-columns: minmax(150px, 1.35fr) minmax(120px, .85fr) minmax(120px, .85fr) minmax(145px, 1fr) 96px 34px;
   gap: 12px;
   align-items: center;
 }
@@ -638,6 +645,37 @@ input, select { color: var(--ink); }
   font-weight: 650;
 }
 
+.description-control {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.description-control small {
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 650;
+}
+
+.expense-split-cell {
+  display: grid;
+  gap: 7px;
+}
+
+.expense-split-cell > select {
+  width: 100%;
+  height: 42px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0 9px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.expense-split-cell .percent-control { height: 36px; }
+
 .row-total strong {
   font-size: 13px;
   font-variant-numeric: tabular-nums;
@@ -670,6 +708,33 @@ input, select { color: var(--ink); }
 
 .empty-state strong { color: var(--ink); }
 .empty-state--small { min-height: 100px; }
+
+.empty-state--expenses {
+  min-height: 170px;
+  flex-direction: column;
+  text-align: center;
+}
+
+.empty-state--expenses > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.empty-state--expenses small { font-size: 11px; }
+
+.empty-state--expenses .button-row { flex-direction: row; }
+
+.empty-mark {
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border: 1px dashed #aaa;
+  border-radius: 50%;
+  color: var(--ink);
+  font-size: 20px;
+}
 
 .detail-grid {
   display: grid;
@@ -812,6 +877,10 @@ input, select { color: var(--ink); }
   gap: 10px;
 }
 
+.panel-actions { justify-content: flex-end; }
+.bulk-fields { margin-top: 14px; }
+.bulk-expense-fields { display: grid; gap: 14px; }
+
 .modal-footer {
   justify-content: flex-end;
   padding-top: 4px;
@@ -926,10 +995,12 @@ input, select { color: var(--ink); }
   .brand-mark { width: 32px; height: 32px; }
   .top-actions .button { font-size: 0; width: 36px; padding: 0; }
   .top-actions .button::after { content: '•••'; font-size: 13px; letter-spacing: 1px; }
-  .workspace-heading { align-items: flex-start; }
+  .workspace-heading { align-items: flex-start; flex-direction: column; }
+  .workspace-actions { width: 100%; justify-content: flex-start; }
   .workspace-heading .button { min-height: 36px; padding: 0 11px; }
   .panel-heading { align-items: flex-start; flex-direction: column; }
   .panel-heading .button { width: 100%; }
+  .panel-actions { width: 100%; flex-direction: column; }
   .expense-row { grid-template-columns: 1fr; }
   .expense-row .description-field { grid-column: auto; }
   .expense-row > .icon-button { position: absolute; right: 26px; margin-top: -2px; }

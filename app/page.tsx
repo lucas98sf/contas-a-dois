@@ -18,6 +18,12 @@ type Expense = {
   label: string;
   paidA: number;
   paidB: number;
+  splitMode: 'inherit' | 'manual';
+  manualShareA: number;
+};
+
+type FixedExpense = Expense & {
+  startKey: string;
 };
 
 type Settlement = {
@@ -39,8 +45,8 @@ type MonthRecord = {
   settlements: Settlement[];
 };
 
-type AppStateV1 = {
-  schemaVersion: 1;
+type AppState = {
+  schemaVersion: 2;
   profile: {
     personA: string;
     personB: string;
@@ -48,6 +54,24 @@ type AppStateV1 = {
     defaultSalaryB: number;
   };
   months: MonthRecord[];
+  fixedExpenses: FixedExpense[];
+};
+
+type BulkDraft = {
+  fromKey: string;
+  toKey: string;
+  changeSalaries: boolean;
+  salaryA: number;
+  salaryB: number;
+  changeSplit: boolean;
+  splitMode: SplitMode;
+  manualShareA: number;
+  changeExpense: boolean;
+  expenseLabel: string;
+  expensePaidA: number;
+  expensePaidB: number;
+  expenseSplitMode: 'inherit' | 'manual';
+  expenseManualShareA: number;
 };
 
 type StorageState = 'ok' | 'unavailable' | 'corrupt';
@@ -67,7 +91,7 @@ const todayKey = () => new Date().toISOString().slice(0, 10);
 
 function makeBlankMonth(
   key: string,
-  profile: AppStateV1['profile'],
+  profile: AppState['profile'],
   id = uid(),
 ): MonthRecord {
   return {
@@ -82,7 +106,7 @@ function makeBlankMonth(
   };
 }
 
-function createInitialState(): AppStateV1 {
+function createInitialState(): AppState {
   const year = currentMonthKey().slice(0, 4);
   const profile = {
     personA: 'Pessoa 1',
@@ -91,8 +115,9 @@ function createInitialState(): AppStateV1 {
     defaultSalaryB: 0,
   };
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     profile,
+    fixedExpenses: [],
     months: Array.from({ length: 12 }, (_, index) => {
       const key = year + '-' + String(index + 1).padStart(2, '0');
       return makeBlankMonth(key, profile, 'month-' + key);
@@ -100,7 +125,7 @@ function createInitialState(): AppStateV1 {
   };
 }
 
-function isPristineSingleMonth(state: AppStateV1) {
+function isPristineSingleMonth(state: AppState) {
   const month = state.months[0];
   return (
     state.months.length === 1 &&
@@ -114,7 +139,8 @@ function isPristineSingleMonth(state: AppStateV1) {
     month.splitMode === 'salary' &&
     month.manualShareA === 5000 &&
     month.expenses.length === 0 &&
-    month.settlements.length === 0
+    month.settlements.length === 0 &&
+    state.fixedExpenses.length === 0
   );
 }
 
@@ -190,7 +216,12 @@ function MoneyInput({
   disabled?: boolean;
 }) {
   const formatValue = (cents: number) =>
-    cents === 0 ? '' : (cents / 100).toFixed(2).replace('.', ',');
+    cents === 0
+      ? ''
+      : new Intl.NumberFormat('pt-BR', {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        }).format(cents / 100);
   const [text, setText] = useState(() => formatValue(value));
   const [focused, setFocused] = useState(false);
 
@@ -207,7 +238,7 @@ function MoneyInput({
           aria-label={label}
           disabled={disabled}
           inputMode="decimal"
-          placeholder="0,00"
+          placeholder="—"
           value={text}
           onBlur={() => {
             setFocused(false);
@@ -315,7 +346,7 @@ function Modal({
 }
 
 export default function Home() {
-  const [state, setState] = useState<AppStateV1>(() => createInitialState());
+  const [state, setState] = useState<AppState>(() => createInitialState());
   const [selectedKey, setSelectedKey] = useState(() => currentMonthKey());
   const [hydrated, setHydrated] = useState(false);
   const [storageState, setStorageState] = useState<StorageState>('ok');
@@ -333,13 +364,30 @@ export default function Home() {
     amount: 0,
     note: '',
   });
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkDraft, setBulkDraft] = useState<BulkDraft>(() => ({
+    fromKey: currentMonthKey(),
+    toKey: currentMonthKey(),
+    changeSalaries: true,
+    salaryA: 0,
+    salaryB: 0,
+    changeSplit: false,
+    splitMode: 'salary',
+    manualShareA: 5000,
+    changeExpense: false,
+    expenseLabel: '',
+    expensePaidA: 0,
+    expensePaidB: 0,
+    expenseSplitMode: 'inherit',
+    expenseManualShareA: 5000,
+  }));
   const importRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     try {
       const raw = window.localStorage.getItem(STORAGE_KEY);
       if (raw) {
-        const parsed = parseBackup<AppStateV1>(raw);
+        const parsed = parseBackup<AppState>(raw);
         const normalized = isPristineSingleMonth(parsed) ? createInitialState() : parsed;
         setState(normalized);
         const preferred =
@@ -389,8 +437,8 @@ export default function Home() {
     [sortedMonths],
   );
   const timeline = useMemo(
-    () => calculateTimeline(state.months as unknown[]) as CalculatedMonth[],
-    [state.months],
+    () => calculateTimeline(state.months as unknown[], state.fixedExpenses) as CalculatedMonth[],
+    [state.months, state.fixedExpenses],
   );
 
   useEffect(() => {
@@ -406,6 +454,20 @@ export default function Home() {
 
   const personA = nameOr(state.profile.personA, 'Pessoa 1');
   const personB = nameOr(state.profile.personB, 'Pessoa 2');
+  const activeFixedExpenses = state.fixedExpenses.filter(
+    (expense) => expense.startKey <= (selectedMonth?.key ?? ''),
+  );
+  const visibleExpenses = [
+    ...(selectedMonth?.expenses ?? []).map((expense) => ({ ...expense, fixed: false as const })),
+    ...activeFixedExpenses.map((expense) => ({ ...expense, fixed: true as const })),
+  ];
+  const distinctExpenseLabels = Array.from(
+    new Set(
+      state.months.flatMap((month) => month.expenses)
+        .map((expense) => expense.label.trim())
+        .filter(Boolean),
+    ),
+  ).sort((a, b) => a.localeCompare(b, 'pt-BR'));
 
   const updateMonth = (patch: Partial<MonthRecord>) => {
     if (!selectedMonth) return;
@@ -447,18 +509,51 @@ export default function Home() {
     });
   };
 
-  const addExpense = () => {
+  const updateFixedExpense = (id: string, patch: Partial<FixedExpense>) => {
+    setState((current) => ({
+      ...current,
+      fixedExpenses: current.fixedExpenses.map((expense) =>
+        expense.id === id ? { ...expense, ...patch } : expense,
+      ),
+    }));
+  };
+
+  const addExpense = (fixed = false) => {
     if (!selectedMonth) return;
+    const expense: Expense = {
+      id: uid(),
+      label: '',
+      paidA: 0,
+      paidB: 0,
+      splitMode: 'inherit',
+      manualShareA: 5000,
+    };
+    if (fixed) {
+      setState((current) => ({
+        ...current,
+        fixedExpenses: [...current.fixedExpenses, { ...expense, startKey: selectedMonth.key }],
+      }));
+      setToast(`Despesa fixa criada a partir de ${formatMonth(selectedMonth.key)}.`);
+      return;
+    }
     updateMonth({
-      expenses: [
-        ...selectedMonth.expenses,
-        { id: uid(), label: '', paidA: 0, paidB: 0 },
-      ],
+      expenses: [...selectedMonth.expenses, expense],
     });
   };
 
-  const removeExpense = (expense: Expense) => {
-    if (!window.confirm(`Excluir a despesa “${expense.label || 'Sem descrição'}”?`)) return;
+  const removeExpense = (expense: Expense, fixed: boolean) => {
+    const message = fixed
+      ? `Excluir a despesa fixa “${expense.label || 'Sem descrição'}” de todos os meses?`
+      : `Excluir a despesa “${expense.label || 'Sem descrição'}”?`;
+    if (!window.confirm(message)) return;
+    if (fixed) {
+      setState((current) => ({
+        ...current,
+        fixedExpenses: current.fixedExpenses.filter((item) => item.id !== expense.id),
+      }));
+      setToast('Despesa fixa excluída.');
+      return;
+    }
     updateMonth({
       expenses: selectedMonth.expenses.filter((item) => item.id !== expense.id),
     });
@@ -595,6 +690,84 @@ export default function Home() {
     setToast('Acerto excluído.');
   };
 
+  const openBulkEditor = () => {
+    if (!selectedMonth) return;
+    setBulkDraft({
+      fromKey: sortedMonths[0]?.key ?? selectedMonth.key,
+      toKey: sortedMonths.at(-1)?.key ?? selectedMonth.key,
+      changeSalaries: true,
+      salaryA: selectedMonth.salaryA,
+      salaryB: selectedMonth.salaryB,
+      changeSplit: false,
+      splitMode: selectedMonth.splitMode,
+      manualShareA: selectedMonth.manualShareA,
+      changeExpense: false,
+      expenseLabel: distinctExpenseLabels[0] ?? '',
+      expensePaidA: 0,
+      expensePaidB: 0,
+      expenseSplitMode: 'inherit',
+      expenseManualShareA: 5000,
+    });
+    setBulkOpen(true);
+  };
+
+  const applyBulkChanges = () => {
+    if (bulkDraft.fromKey > bulkDraft.toKey) {
+      setToast('O primeiro mês precisa vir antes do último.');
+      return;
+    }
+    if (!bulkDraft.changeSalaries && !bulkDraft.changeSplit && !bulkDraft.changeExpense) {
+      setToast('Marque pelo menos uma alteração.');
+      return;
+    }
+    if (bulkDraft.changeExpense && !bulkDraft.expenseLabel) {
+      setToast('Escolha uma despesa para alterar.');
+      return;
+    }
+
+    const targets = state.months.filter(
+      (month) => month.key >= bulkDraft.fromKey && month.key <= bulkDraft.toKey,
+    );
+    if (targets.length === 0) {
+      setToast('Nenhum mês nesse intervalo.');
+      return;
+    }
+    if (!window.confirm(`Aplicar as alterações em ${targets.length} ${targets.length === 1 ? 'mês' : 'meses'}?`)) return;
+
+    const normalizedLabel = bulkDraft.expenseLabel.trim().toLocaleLowerCase('pt-BR');
+    setState((current) => ({
+      ...current,
+      months: current.months.map((month) => {
+        if (month.key < bulkDraft.fromKey || month.key > bulkDraft.toKey) return month;
+        const expenses = bulkDraft.changeExpense
+          ? month.expenses.map((expense) =>
+              expense.label.trim().toLocaleLowerCase('pt-BR') === normalizedLabel
+                ? {
+                    ...expense,
+                    paidA: bulkDraft.expensePaidA,
+                    paidB: bulkDraft.expensePaidB,
+                    splitMode: bulkDraft.expenseSplitMode,
+                    manualShareA: bulkDraft.expenseManualShareA,
+                  }
+                : expense,
+            )
+          : month.expenses;
+        return {
+          ...month,
+          ...(bulkDraft.changeSalaries
+            ? { salaryA: bulkDraft.salaryA, salaryB: bulkDraft.salaryB }
+            : {}),
+          ...(bulkDraft.changeSplit
+            ? { splitMode: bulkDraft.splitMode, manualShareA: bulkDraft.manualShareA }
+            : {}),
+          expenses,
+        };
+      }),
+    }));
+    setBulkOpen(false);
+    setToast(`${targets.length} ${targets.length === 1 ? 'mês atualizado' : 'meses atualizados'}.`);
+  };
+
   const exportBackup = () => {
     downloadText(
       JSON.stringify(state, null, 2),
@@ -609,7 +782,7 @@ export default function Home() {
       return;
     }
     try {
-      const parsed = parseBackup<AppStateV1>(await file.text());
+      const parsed = parseBackup<AppState>(await file.text());
       if (!window.confirm('Substituir todos os dados atuais por este backup?')) return;
       setState(parsed);
       const preferred =
@@ -633,7 +806,7 @@ export default function Home() {
   };
 
   const clearAll = () => {
-    if (!window.confirm('Apagar todos os meses, despesas e acertos deste navegador?')) return;
+    if (!window.confirm('Apagar todos os meses, despesas fixas, despesas mensais e acertos deste navegador?')) return;
     const fresh = createInitialState();
     setState(fresh);
     setSelectedKey(fresh.months[0].key);
@@ -750,7 +923,7 @@ export default function Home() {
                       type="button"
                     >
                       <span>{formatMonthName(month.key)}</span>
-                      <small>{money(calculation?.total ?? 0)}</small>
+                      <small>{calculation?.total ? money(calculation.total) : '—'}</small>
                     </button>
                     <button
                       aria-label={'Fechar ' + formatMonth(month.key)}
@@ -792,9 +965,14 @@ export default function Home() {
 
           <div className="workspace-heading">
             <h1>{formatMonth(selectedMonth.key)}</h1>
-            <button className="button button--secondary" onClick={duplicateSelectedMonth} type="button">
-              Duplicar mês
-            </button>
+            <div className="workspace-actions">
+              <button className="button button--secondary" onClick={openBulkEditor} type="button">
+                Editar em massa
+              </button>
+              <button className="button button--secondary" onClick={duplicateSelectedMonth} type="button">
+                Duplicar mês
+              </button>
+            </div>
           </div>
 
           <section className="summary-grid" aria-label="Resumo do mês">
@@ -809,8 +987,12 @@ export default function Home() {
             </article>
             <article className="total-card">
               <p>Total do mês</p>
-              <strong>{money(selectedCalc.total)}</strong>
-              <span>{selectedMonth.expenses.length} {selectedMonth.expenses.length === 1 ? 'despesa' : 'despesas'}</span>
+              <strong>{selectedCalc.total > 0 ? money(selectedCalc.total) : '—'}</strong>
+              <span>
+                {visibleExpenses.length > 0
+                  ? `${visibleExpenses.length} ${visibleExpenses.length === 1 ? 'despesa' : 'despesas'}`
+                  : 'Nenhuma despesa'}
+              </span>
             </article>
           </section>
 
@@ -892,66 +1074,107 @@ export default function Home() {
             <div className="panel-heading">
               <div>
                 <h2>Despesas</h2>
-                <p>Preencha o valor pago por cada pessoa.</p>
+                <p>Fixas e mensais juntas. Cada linha pode ter um rateio próprio.</p>
               </div>
-              <button className="button button--dark" onClick={addExpense} type="button">
-                Adicionar despesa
-              </button>
+              <div className="button-row panel-actions">
+                <button className="button button--secondary" onClick={() => addExpense(true)} type="button">
+                  Adicionar fixa
+                </button>
+                <button className="button button--dark" onClick={() => addExpense(false)} type="button">
+                  Adicionar despesa
+                </button>
+              </div>
             </div>
 
-            {selectedMonth.expenses.length > 0 ? (
+            {visibleExpenses.length > 0 ? (
               <div className="expense-table" role="table" aria-label="Despesas do mês">
                 <div className="expense-head" role="row">
                   <span role="columnheader">Descrição</span>
                   <span role="columnheader">{personA}</span>
                   <span role="columnheader">{personB}</span>
+                  <span role="columnheader">Rateio</span>
                   <span role="columnheader">Total</span>
                   <span className="sr-only" role="columnheader">Ações</span>
                 </div>
-                {selectedMonth.expenses.map((expense) => (
-                  <div className="expense-row" key={expense.id} role="row">
-                    <label className="description-field">
-                      <span className="field-label mobile-only">Descrição</span>
-                      <input
-                        aria-label="Descrição da despesa"
-                        onChange={(event) => updateExpense(expense.id, { label: event.target.value })}
-                        placeholder="Ex.: aluguel"
-                        value={expense.label}
+                {visibleExpenses.map((expense) => {
+                  const update = expense.fixed ? updateFixedExpense : updateExpense;
+                  return (
+                    <div className="expense-row" key={`${expense.fixed ? 'fixed' : 'month'}-${expense.id}`} role="row">
+                      <label className="description-field">
+                        <span className="field-label mobile-only">Descrição</span>
+                        <span className="description-control">
+                          <input
+                            aria-label="Descrição da despesa"
+                            onChange={(event) => update(expense.id, { label: event.target.value })}
+                            placeholder="Ex.: aluguel"
+                            value={expense.label}
+                          />
+                          {expense.fixed && <small>Fixa desde {formatMonth(expense.startKey)}</small>}
+                        </span>
+                      </label>
+                      <MoneyInput
+                        label={`Pago por ${personA}`}
+                        onChange={(value) => update(expense.id, { paidA: value })}
+                        value={expense.paidA}
                       />
-                    </label>
-                    <MoneyInput
-                      label={`Pago por ${personA}`}
-                      onChange={(value) => updateExpense(expense.id, { paidA: value })}
-                      value={expense.paidA}
-                    />
-                    <MoneyInput
-                      label={`Pago por ${personB}`}
-                      onChange={(value) => updateExpense(expense.id, { paidB: value })}
-                      value={expense.paidB}
-                    />
-                    <div className="row-total" role="cell">
-                      <span className="field-label mobile-only">Total</span>
-                      <strong>{money(expense.paidA + expense.paidB)}</strong>
+                      <MoneyInput
+                        label={`Pago por ${personB}`}
+                        onChange={(value) => update(expense.id, { paidB: value })}
+                        value={expense.paidB}
+                      />
+                      <div className="expense-split-cell" role="cell">
+                        <span className="field-label mobile-only">Rateio</span>
+                        <select
+                          aria-label={`Rateio de ${expense.label || 'despesa'}`}
+                          onChange={(event) =>
+                            update(expense.id, {
+                              splitMode: event.target.value as Expense['splitMode'],
+                            })
+                          }
+                          value={expense.splitMode}
+                        >
+                          <option value="inherit">Padrão do mês</option>
+                          <option value="manual">Personalizado</option>
+                        </select>
+                        {expense.splitMode === 'manual' && (
+                          <PercentInput
+                            label={`Parte de ${personA}`}
+                            onChange={(value) => update(expense.id, { manualShareA: value })}
+                            value={expense.manualShareA}
+                          />
+                        )}
+                      </div>
+                      <div className="row-total" role="cell">
+                        <span className="field-label mobile-only">Total</span>
+                        <strong>{expense.paidA + expense.paidB > 0 ? money(expense.paidA + expense.paidB) : '—'}</strong>
+                      </div>
+                      <button
+                        aria-label={`Excluir ${expense.label || 'despesa'}`}
+                        className="icon-button"
+                        onClick={() => removeExpense(expense, expense.fixed)}
+                        type="button"
+                      >
+                        ×
+                      </button>
                     </div>
-                    <button
-                      aria-label={`Excluir ${expense.label || 'despesa'}`}
-                      className="icon-button"
-                      onClick={() => removeExpense(expense)}
-                      type="button"
-                    >
-                      ×
-                    </button>
-                  </div>
-                ))}
+                  );
+                })}
                 <div className="expense-footer">
                   <span>Total</span>
-                  <strong>{money(selectedCalc.total)}</strong>
+                  <strong>{selectedCalc.total > 0 ? money(selectedCalc.total) : '—'}</strong>
                 </div>
               </div>
             ) : (
-              <div className="empty-state">
-                <strong>Nenhuma despesa</strong>
-                <button className="text-button" onClick={addExpense} type="button">Adicionar</button>
+              <div className="empty-state empty-state--expenses">
+                <span className="empty-mark" aria-hidden="true">+</span>
+                <div>
+                  <strong>Nenhuma despesa neste mês</strong>
+                  <small>Adicione uma despesa mensal ou uma que se repete.</small>
+                </div>
+                <div className="button-row">
+                  <button className="text-button" onClick={() => addExpense(false)} type="button">Adicionar despesa</button>
+                  <button className="text-button" onClick={() => addExpense(true)} type="button">Adicionar fixa</button>
+                </div>
               </div>
             )}
           </section>
@@ -1124,12 +1347,171 @@ export default function Home() {
               />
               <span>
                 <strong>Copiar o mês anterior</strong>
-                <small>Copia salários, rateio e despesas; os acertos não são copiados.</small>
+                <small>Copia salários, rateio e despesas mensais; as fixas entram automaticamente e os acertos não são copiados.</small>
               </span>
             </label>
             <div className="modal-footer">
               <button className="button button--secondary" onClick={() => setMonthModalOpen(false)} type="button">Cancelar</button>
               <button className="button button--dark" onClick={createMonth} type="button">Criar mês</button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {bulkOpen && (
+        <Modal onClose={() => setBulkOpen(false)} title="Editar em massa">
+          <div className="modal-content">
+            <section className="settings-section">
+              <h3>Intervalo</h3>
+              <p>Somente os meses que já existem serão alterados.</p>
+              <div className="settings-grid">
+                <label className="text-field">
+                  <span>Do mês</span>
+                  <input
+                    onChange={(event) => setBulkDraft((draft) => ({ ...draft, fromKey: event.target.value }))}
+                    type="month"
+                    value={bulkDraft.fromKey}
+                  />
+                </label>
+                <label className="text-field">
+                  <span>Até o mês</span>
+                  <input
+                    onChange={(event) => setBulkDraft((draft) => ({ ...draft, toKey: event.target.value }))}
+                    type="month"
+                    value={bulkDraft.toKey}
+                  />
+                </label>
+              </div>
+            </section>
+
+            <section className="settings-section">
+              <label className="check-row">
+                <input
+                  checked={bulkDraft.changeSalaries}
+                  onChange={(event) => setBulkDraft((draft) => ({ ...draft, changeSalaries: event.target.checked }))}
+                  type="checkbox"
+                />
+                <span>
+                  <strong>Alterar salários</strong>
+                  <small>Usa os mesmos salários em todo o intervalo.</small>
+                </span>
+              </label>
+              {bulkDraft.changeSalaries && (
+                <div className="settings-grid bulk-fields">
+                  <MoneyInput
+                    label={`Salário de ${personA}`}
+                    onChange={(value) => setBulkDraft((draft) => ({ ...draft, salaryA: value }))}
+                    value={bulkDraft.salaryA}
+                  />
+                  <MoneyInput
+                    label={`Salário de ${personB}`}
+                    onChange={(value) => setBulkDraft((draft) => ({ ...draft, salaryB: value }))}
+                    value={bulkDraft.salaryB}
+                  />
+                </div>
+              )}
+            </section>
+
+            <section className="settings-section">
+              <label className="check-row">
+                <input
+                  checked={bulkDraft.changeSplit}
+                  onChange={(event) => setBulkDraft((draft) => ({ ...draft, changeSplit: event.target.checked }))}
+                  type="checkbox"
+                />
+                <span>
+                  <strong>Alterar rateio padrão</strong>
+                  <small>Não substitui o rateio personalizado de uma despesa.</small>
+                </span>
+              </label>
+              {bulkDraft.changeSplit && (
+                <div className="settings-grid bulk-fields">
+                  <label className="text-field">
+                    <span>Modo</span>
+                    <select
+                      onChange={(event) => setBulkDraft((draft) => ({ ...draft, splitMode: event.target.value as SplitMode }))}
+                      value={bulkDraft.splitMode}
+                    >
+                      <option value="salary">Proporção salarial</option>
+                      <option value="manual">Percentual manual</option>
+                    </select>
+                  </label>
+                  {bulkDraft.splitMode === 'manual' && (
+                    <PercentInput
+                      label={`Parte de ${personA}`}
+                      onChange={(value) => setBulkDraft((draft) => ({ ...draft, manualShareA: value }))}
+                      value={bulkDraft.manualShareA}
+                    />
+                  )}
+                </div>
+              )}
+            </section>
+
+            <section className="settings-section">
+              <label className="check-row">
+                <input
+                  checked={bulkDraft.changeExpense}
+                  disabled={distinctExpenseLabels.length === 0}
+                  onChange={(event) => setBulkDraft((draft) => ({ ...draft, changeExpense: event.target.checked }))}
+                  type="checkbox"
+                />
+                <span>
+                  <strong>Alterar uma despesa por descrição</strong>
+                  <small>Atualiza todas as linhas mensais com o mesmo nome no intervalo.</small>
+                </span>
+              </label>
+              {bulkDraft.changeExpense && (
+                <div className="bulk-expense-fields bulk-fields">
+                  <label className="text-field">
+                    <span>Despesa</span>
+                    <select
+                      onChange={(event) => setBulkDraft((draft) => ({ ...draft, expenseLabel: event.target.value }))}
+                      value={bulkDraft.expenseLabel}
+                    >
+                      {distinctExpenseLabels.map((label) => <option key={label} value={label}>{label}</option>)}
+                    </select>
+                  </label>
+                  <div className="settings-grid">
+                    <MoneyInput
+                      label={`Pago por ${personA}`}
+                      onChange={(value) => setBulkDraft((draft) => ({ ...draft, expensePaidA: value }))}
+                      value={bulkDraft.expensePaidA}
+                    />
+                    <MoneyInput
+                      label={`Pago por ${personB}`}
+                      onChange={(value) => setBulkDraft((draft) => ({ ...draft, expensePaidB: value }))}
+                      value={bulkDraft.expensePaidB}
+                    />
+                  </div>
+                  <div className="settings-grid">
+                    <label className="text-field">
+                      <span>Rateio da despesa</span>
+                      <select
+                        onChange={(event) => setBulkDraft((draft) => ({
+                          ...draft,
+                          expenseSplitMode: event.target.value as Expense['splitMode'],
+                        }))}
+                        value={bulkDraft.expenseSplitMode}
+                      >
+                        <option value="inherit">Padrão do mês</option>
+                        <option value="manual">Personalizado</option>
+                      </select>
+                    </label>
+                    {bulkDraft.expenseSplitMode === 'manual' && (
+                      <PercentInput
+                        label={`Parte de ${personA}`}
+                        onChange={(value) => setBulkDraft((draft) => ({ ...draft, expenseManualShareA: value }))}
+                        value={bulkDraft.expenseManualShareA}
+                      />
+                    )}
+                  </div>
+                </div>
+              )}
+            </section>
+
+            <div className="modal-footer">
+              <button className="button button--secondary" onClick={() => setBulkOpen(false)} type="button">Cancelar</button>
+              <button className="button button--dark" onClick={applyBulkChanges} type="button">Aplicar alterações</button>
             </div>
           </div>
         </Modal>

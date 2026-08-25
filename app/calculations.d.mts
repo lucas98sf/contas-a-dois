@@ -17,7 +17,7 @@ export interface CalculatedMonth {
 export function parseLocalizedMoney(value: string): number;
 export function validateBackup(value: unknown): boolean;
 export function parseBackup<T = unknown>(text: string): T;
-export function calculateMonth(month: unknown): Omit<CalculatedMonth, "id" | "key" | "settlementDelta" | "cumulative">;
+export function calculateMonth(month: unknown, fixedExpenses?: unknown[]): Omit<CalculatedMonth, "id" | "key" | "settlementDelta" | "cumulative">;
 export function settlementEffect(settlement: unknown): number;
-export function calculateTimeline(months: unknown[]): CalculatedMonth[];
+export function calculateTimeline(months: unknown[], fixedExpenses?: unknown[]): CalculatedMonth[];
 export function cloneMonth<T>(source: T, key: string, idFactory: () => string): T;
