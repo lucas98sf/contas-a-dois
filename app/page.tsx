@@ -348,6 +348,15 @@ function downloadText(content: string, filename: string, type = 'application/jso
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+function downloadFile(content: BlobPart, filename: string, type: string) {
+  const url = URL.createObjectURL(new Blob([content], { type }));
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 function balanceLabel(balance: number, personA: string, personB: string) {
   if (balance > 0) return `${personB} deve a ${personA}`;
   if (balance < 0) return `${personA} deve a ${personB}`;
@@ -1017,23 +1026,21 @@ export default function Home() {
     setToast('Backup exportado.');
   };
 
-  const shareLink = async () => {
-    const url = window.location.origin;
+  const exportSpreadsheet = async () => {
+    setToast('Preparando planilha…');
     try {
-      if (navigator.share) {
-        await navigator.share({
-          title: 'Contas a Dois',
-          text: 'Calculadora de despesas para duas pessoas.',
-          url,
-        });
-        setToast('Link compartilhado.');
-        return;
-      }
-      await navigator.clipboard.writeText(url);
-      setToast('Link copiado.');
-    } catch (error) {
-      if (error instanceof DOMException && error.name === 'AbortError') return;
-      window.prompt('Copie o link:', url);
+      const { createSpreadsheet } = await import('./spreadsheet.mjs');
+      const bytes = await createSpreadsheet(state);
+      const spreadsheetData = new ArrayBuffer(bytes.byteLength);
+      new Uint8Array(spreadsheetData).set(bytes);
+      downloadFile(
+        spreadsheetData,
+        `contas-a-dois-${todayKey()}.xlsx`,
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      );
+      setToast('Planilha exportada.');
+    } catch {
+      setToast('Não foi possível gerar a planilha. Tente novamente.');
     }
   };
 
@@ -1122,14 +1129,25 @@ export default function Home() {
               <span aria-hidden="true" />
               {storageState === 'ok' ? 'Somente neste navegador' : 'Sem autosave'}
             </span>
-            <button
-              aria-label="Compartilhar link"
-              className="button button--secondary share-button"
-              onClick={() => void shareLink()}
-              type="button"
+            <span
+              aria-describedby="share-future-note"
+              className="disabled-tooltip"
+              data-tooltip="Em breve: compartilhamento ainda não disponível"
+              tabIndex={0}
             >
-              Compartilhar
-            </button>
+              <button
+                aria-label="Compartilhar link — disponível futuramente"
+                className="button button--secondary share-button"
+                disabled
+                title="Implementação futura"
+                type="button"
+              >
+                Compartilhar
+              </button>
+              <span className="sr-only" id="share-future-note">
+                O compartilhamento será adicionado em uma versão futura.
+              </span>
+            </span>
             <button className="button button--secondary settings-button" onClick={() => setSettingsOpen(true)} type="button">
               Configurações
             </button>
@@ -1609,10 +1627,13 @@ export default function Home() {
             </section>
 
             <section className="settings-section">
-              <h3>Backup local</h3>
-              <p>O arquivo JSON contém todo o histórico e pode ser restaurado neste ou em outro navegador.</p>
+              <h3>Exportação e backup</h3>
+              <p>A planilha organiza o histórico para leitura. O JSON serve para restaurar os dados no aplicativo.</p>
               <div className="button-row">
-                <button className="button button--dark" onClick={exportBackup} type="button">Exportar backup</button>
+                <button className="button button--dark" onClick={() => void exportSpreadsheet()} type="button">
+                  Exportar planilha
+                </button>
+                <button className="button button--secondary" onClick={exportBackup} type="button">Exportar backup</button>
                 <button className="button button--secondary" onClick={() => importRef.current?.click()} type="button">Importar backup</button>
                 <input
                   accept="application/json,.json"
