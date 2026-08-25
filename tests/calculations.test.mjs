@@ -185,19 +185,7 @@ test("faz round-trip do backup e rejeita dados inválidos", () => {
   };
   assert.equal(validateBackup(backup), true);
   assert.deepEqual(parseBackup(JSON.stringify(backup)), backup);
-  const migrated = parseBackup(JSON.stringify({
-    schemaVersion: 2,
-    profile: backup.profile,
-    months: backup.months,
-    fixedExpenses: [],
-  }));
-  assert.equal(migrated.schemaVersion, 3);
-  assert.deepEqual(migrated.fixedExpenses, []);
-  assert.deepEqual(migrated.expenseDefaults, {
-    modeA: "itemized",
-    modeB: "itemized",
-    presets: [{ id: "preset-1", label: "Casa", forA: true, forB: true }],
-  });
+  assert.throws(() => parseBackup(JSON.stringify({ ...backup, schemaVersion: 2 })));
   assert.equal(validateBackup({ ...backup, months: [] }), false);
   assert.throws(() => parseBackup(JSON.stringify({ ...backup, schemaVersion: 4 })));
 });

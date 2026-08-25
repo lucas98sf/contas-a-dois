@@ -390,7 +390,7 @@ input, select { color: var(--ink); }
 }
 
 .balance-card::after {
-  content: '2';
+  content: '÷';
   position: absolute;
   right: 18px;
   top: -28px;
