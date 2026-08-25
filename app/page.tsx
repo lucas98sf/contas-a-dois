@@ -1146,7 +1146,7 @@ export default function Home() {
       <header className="topbar">
         <div className="topbar-inner">
           <div className="brand" aria-label="Contas a Dois">
-            <span className="brand-mark" aria-hidden="true">2</span>
+            <span className="brand-mark" aria-hidden="true">🦅</span>
             <strong>Contas a Dois</strong>
           </div>
           <div className="top-actions">
