@@ -6,6 +6,7 @@ const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? 'http://localhost:3000';
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
   title: 'Contas a Dois',
+  icons: { icon: { url: '/favicon.svg', type: 'image/svg+xml' } },
   description: 'Calculadora local de despesas para duas pessoas.',
   openGraph: {
     title: 'Contas a Dois',
